@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
 import '../../core/format.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
 import 'funds_models.dart';
 import 'funds_store.dart';
+import 'position_sizer.dart';
 
 class FundsPage extends StatefulWidget {
   const FundsPage({super.key, required this.store});
@@ -18,6 +21,7 @@ class FundsPage extends StatefulWidget {
 
 class _FundsPageState extends State<FundsPage> {
   late final FundStore _store;
+  bool _loadingQuotes = false;
 
   @override
   void initState() {
@@ -67,6 +71,150 @@ class _FundsPageState extends State<FundsPage> {
     if (trade == null) return;
     await _store.addTrade(trade);
     if (mounted) setState(() {});
+  }
+
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// 用后端本地日线最近交易日收盘价批量刷新持仓最新价（非实时行情）。
+  Future<void> _refreshQuotes() async {
+    final codes = _store.account.positions
+        .map((p) => p.code.trim())
+        .where((c) => c.isNotEmpty)
+        .toList();
+    if (codes.isEmpty) {
+      _toast('暂无持仓，请先新增持仓');
+      return;
+    }
+    setState(() => _loadingQuotes = true);
+    try {
+      final api = ApiClient(
+          baseUrl: widget.store.readString('server.baseUrl') ??
+              ApiClient.defaultBaseUrl);
+      final res = await api.get('/api/v1/analysis/market/quotes',
+          query: {'codes': codes.join(',')},
+          timeout: const Duration(seconds: 20));
+      final data = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+      final items = (data['items'] as Map?) ?? const {};
+      final prices = <String, double>{};
+      final names = <String, String>{};
+      items.forEach((key, value) {
+        if (value is! Map) return;
+        final close = asDouble(value['close']);
+        if (close <= 0) return;
+        final code = key.toString();
+        prices[code] = close;
+        final name = value['name']?.toString() ?? '';
+        if (name.isNotEmpty) names[code] = name;
+      });
+      final updated = await _store.updateLatestPrices(prices, names: names);
+      final date = data['date']?.toString();
+      if (!mounted) return;
+      setState(() {});
+      if (updated == 0) {
+        _toast('本地日线里没找到这些持仓代码（请用 000001.SZ 或 000001 格式）');
+      } else {
+        final missing = codes.length - updated;
+        _toast('已按 ${date ?? '最近交易日'} 本地收盘价更新 $updated 只持仓'
+            '${missing > 0 ? '，$missing 只未匹配' : ''}（非实时行情）');
+      }
+    } catch (e) {
+      _toast('刷新收盘价失败：${e.toString()}');
+    } finally {
+      if (mounted) setState(() => _loadingQuotes = false);
+    }
+  }
+
+  Future<void> _exportData() async {
+    final text = _store.exportJson();
+    final controller = TextEditingController(text: text);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('导出资金数据'),
+        content: SizedBox(
+          width: 520,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('复制下面的 JSON 保存或备份；换机时用「导入」粘贴回来。',
+                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              const SizedBox(height: 10),
+              TextField(
+                controller: controller,
+                readOnly: true,
+                maxLines: 12,
+                style: const TextStyle(fontSize: 12, fontFamily: 'Menlo'),
+                decoration: const InputDecoration(border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              Navigator.pop(ctx);
+              _toast('已复制到剪贴板');
+            },
+            child: const Text('复制'),
+          ),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+        ],
+      ),
+    );
+    controller.dispose();
+  }
+
+  Future<void> _importData() async {
+    final controller = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('导入资金数据'),
+        content: SizedBox(
+          width: 520,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('粘贴之前导出的 JSON。导入会覆盖当前账户、持仓与流水。',
+                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              const SizedBox(height: 10),
+              TextField(
+                controller: controller,
+                maxLines: 10,
+                style: const TextStyle(fontSize: 12, fontFamily: 'Menlo'),
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  hintText: '{ "initialCash": 100000, ... }',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('导入并覆盖')),
+        ],
+      ),
+    );
+    final raw = controller.text;
+    controller.dispose();
+    if (confirmed != true) return;
+    final ok = await _store.importJson(raw);
+    if (mounted) setState(() {});
+    _toast(ok ? '导入成功，已恢复账户与持仓' : '导入失败：不是有效的资金备份 JSON');
   }
 
   Future<void> _reset() async {
@@ -133,10 +281,25 @@ class _FundsPageState extends State<FundsPage> {
           SectionCard(
             title: '账户',
             subtitle: '初始资金 ${money(account.initialCash)} · 已实现盈亏 ${money(account.realizedPnl)}',
-            action: TextButton.icon(
-              onPressed: _editAccount,
-              icon: const Icon(Icons.edit_outlined, size: 16),
-              label: const Text('编辑'),
+            action: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton.icon(
+                  onPressed: _exportData,
+                  icon: const Icon(Icons.upload_file_outlined, size: 16),
+                  label: const Text('导出'),
+                ),
+                TextButton.icon(
+                  onPressed: _importData,
+                  icon: const Icon(Icons.download_outlined, size: 16),
+                  label: const Text('导入'),
+                ),
+                TextButton.icon(
+                  onPressed: _editAccount,
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('编辑'),
+                ),
+              ],
             ),
             children: [
               Row(
@@ -156,11 +319,28 @@ class _FundsPageState extends State<FundsPage> {
           const SizedBox(height: 16),
           SectionCard(
             title: '持仓',
-            subtitle: '最新价由你手工更新，系统不联网抓行情',
-            action: FilledButton.icon(
-              onPressed: () => _editPosition(),
-              icon: const Icon(Icons.add, size: 16),
-              label: const Text('新增'),
+            subtitle: '最新价可手工维护，也可用本地日线最近收盘价一键估值（非实时行情）',
+            action: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton.icon(
+                  onPressed: _loadingQuotes ? null : _refreshQuotes,
+                  icon: _loadingQuotes
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.sync_outlined, size: 16),
+                  label: Text(_loadingQuotes ? '估值中…' : '按收盘价估值'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: () => _editPosition(),
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('新增'),
+                ),
+              ],
             ),
             children: account.positions.isEmpty
                 ? const [EmptyHint(text: '暂无持仓')]
@@ -215,6 +395,8 @@ class _FundsPageState extends State<FundsPage> {
                     ),
                   ],
           ),
+          const SizedBox(height: 16),
+          PositionSizerCard(capital: account.totalAssets),
           const SizedBox(height: 16),
           SectionCard(
             title: '交易流水',

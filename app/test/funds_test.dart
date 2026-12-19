@@ -1,9 +1,12 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:app/core/app_theme.dart';
 import 'package:app/core/local_store.dart';
 import 'package:app/features/funds/funds_models.dart';
 import 'package:app/features/funds/funds_store.dart';
+import 'package:app/features/funds/position_sizer.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -45,5 +48,120 @@ void main() {
     expect(store.account.cash, 100000 - 1000 - 5 + 1200 - 5);
     expect(store.account.positions, isEmpty);
     expect(store.account.trades.first.realizedPnl, 200 - 5);
+  });
+
+  test('按本地收盘价批量刷新持仓最新价并持久化', () async {
+    final local = await LocalStore.create();
+    final store = FundStore(local);
+    await store.load();
+    await store.addPosition(Position(
+      code: '000001',
+      name: '',
+      shares: 200,
+      costPrice: 10,
+      lastPrice: 10,
+    ));
+    await store.addPosition(Position(
+      code: '600000.SH',
+      name: '浦发银行',
+      shares: 100,
+      costPrice: 8,
+      lastPrice: 8,
+    ));
+
+    final updated = await store.updateLatestPrices(
+      {'000001': 12.5, '600000.SH': 9.0, '999999.SZ': 30.0},
+      names: {'000001': '平安银行'},
+    );
+    expect(updated, 2);
+    expect(store.account.positions[0].lastPrice, 12.5);
+    expect(store.account.positions[0].name, '平安银行');
+    expect(store.account.positions[1].lastPrice, 9.0);
+
+    // 重新加载后仍在
+    final reloaded = FundStore(local);
+    await reloaded.load();
+    expect(reloaded.account.positions[0].lastPrice, 12.5);
+    expect(reloaded.account.marketValue,
+        closeTo(200 * 12.5 + 100 * 9.0, 0.001));
+  });
+
+  test('导出 JSON 可导入恢复，非法内容不覆盖现有账户', () async {
+    final store = FundStore(await LocalStore.create());
+    await store.load();
+    await store.addTrade(trade(type: 'buy', price: 10, shares: 100));
+    final exported = store.exportJson();
+    expect(exported, contains('"positions"'));
+
+    final other = FundStore(await LocalStore.create());
+    await other.load();
+    await other.reset();
+    expect(await other.importJson('不是 JSON'), false);
+    expect(await other.importJson('{"foo": 1}'), false);
+    expect(other.account.positions, isEmpty);
+
+    expect(await other.importJson(exported), true);
+    expect(other.account.positions.single.shares, 100);
+    expect(other.account.cash, store.account.cash);
+  });
+
+  test('仓位计算：风险预算、100 股取整与资金上限', () {
+    final plan = planPosition(
+      capital: 100000,
+      riskPct: 2,
+      stopLossPct: 8,
+      entryPrice: 10,
+    );
+    expect(plan.riskBudget, 2000);
+    expect(plan.shares, 2500); // 2000 / (10*8%) = 2500
+    expect(plan.maxLoss, closeTo(2000, 0.001));
+    expect(plan.positionValue, 25000);
+    expect(plan.positionPct, 25.0);
+    expect(plan.cappedByCapital, false);
+
+    // 风险预算过大时按总资金上限截断
+    final capped = planPosition(
+      capital: 100000,
+      riskPct: 10,
+      stopLossPct: 1,
+      entryPrice: 10,
+    );
+    expect(capped.cappedByCapital, true);
+    expect(capped.shares, 10000);
+    expect(capped.positionValue, 100000);
+
+    // 不足一手或输入非法时返回 0 股
+    expect(
+        planPosition(capital: 100000, riskPct: 0.05, stopLossPct: 8, entryPrice: 10)
+            .shares,
+        0);
+    expect(
+        planPosition(capital: 100000, riskPct: 2, stopLossPct: 0, entryPrice: 10)
+            .shares,
+        0);
+
+    // 非整手向下取整：50000*1.5%/(12.34*7%)≈868 -> 800 股
+    expect(
+        planPosition(capital: 50000, riskPct: 1.5, stopLossPct: 7, entryPrice: 12.34)
+            .shares,
+        800);
+  });
+
+  testWidgets('仓位计算器随输入实时更新', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark,
+      home: const Scaffold(
+        body: SingleChildScrollView(child: PositionSizerCard(capital: 100000)),
+      ),
+    ));
+    expect(find.text('2,500 股'), findsOneWidget);
+    expect(find.text('25.0%'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, '买入价（元）'), '20');
+    await tester.pump();
+    expect(find.text('1,200 股'), findsOneWidget);
+    expect(find.text('24.0%'), findsOneWidget);
   });
 }

@@ -113,6 +113,51 @@ class FundStore {
     await save();
   }
 
+  /// 用本地日线收盘价批量刷新持仓最新价；返回实际更新的持仓数。
+  Future<int> updateLatestPrices(
+    Map<String, double> prices, {
+    Map<String, String>? names,
+  }) async {
+    var updated = 0;
+    for (var i = 0; i < account.positions.length; i++) {
+      final p = account.positions[i];
+      final price = prices[p.code.trim()];
+      if (price == null || price <= 0) continue;
+      final fresh = (names?[p.code.trim()] ?? '').trim();
+      account.positions[i] = Position(
+        code: p.code,
+        name: fresh.isEmpty ? p.name : fresh,
+        shares: p.shares,
+        costPrice: p.costPrice,
+        lastPrice: price,
+      );
+      updated++;
+    }
+    if (updated > 0) await save();
+    return updated;
+  }
+
+  /// 导出可读 JSON（账户 + 持仓 + 流水），用于备份或换机迁移。
+  String exportJson() =>
+      const JsonEncoder.withIndent('  ').convert(account.toJson());
+
+  /// 从导出的 JSON 恢复；结构不合法时返回 false 且不改动当前数据。
+  Future<bool> importJson(String raw) async {
+    try {
+      final decoded = jsonDecode(raw.trim());
+      if (decoded is! Map) return false;
+      final obj = Map<String, dynamic>.from(decoded);
+      if (!obj.containsKey('initialCash') || !obj.containsKey('positions')) {
+        return false;
+      }
+      account = FundAccount.fromJson(obj);
+      await save();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> reset() async {
     account = FundAccount();
     await save();
