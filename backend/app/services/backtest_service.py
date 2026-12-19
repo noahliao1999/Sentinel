@@ -7,7 +7,7 @@ from datetime import date
 
 from data.service import DataService
 
-from ..core.backtest.benchmark import compare_with_benchmark
+from ..core.backtest.benchmark import compare_with_benchmark, equal_weight_index
 from ..core.backtest.engine import BacktestEngine
 from ..core.backtest import metrics
 from ..core.strategy.params import StrategyParams
@@ -49,13 +49,27 @@ class BacktestService:
                             names=self._names())
 
         # 3. 指标
+        pf = metrics.profit_factor(result)
+        payoff = metrics.payoff_ratio(result)
         report_metrics = BacktestMetrics(
-            total_return_pct=metrics.total_return(result),
-            win_rate_pct=metrics.win_rate(result),
-            max_drawdown_pct=metrics.max_drawdown(result),
+            total_return_pct=round(metrics.total_return(result), 2),
+            win_rate_pct=round(metrics.win_rate(result), 2),
+            max_drawdown_pct=round(metrics.max_drawdown(result), 2),
             trade_count=metrics.trade_count(result),
             initial_cash=result.initial_cash,
             final_equity=result.final_equity,
+            annualized_return_pct=round(metrics.annualized_return(result), 2),
+            annualized_volatility_pct=round(metrics.annualized_volatility(result), 2),
+            sharpe_ratio=round(metrics.sharpe_ratio(result), 2),
+            calmar_ratio=round(metrics.calmar_ratio(result), 2),
+            max_drawdown_days=metrics.max_drawdown_days(result),
+            profit_factor=round(pf, 2) if pf is not None else None,
+            payoff_ratio=round(payoff, 2) if payoff is not None else None,
+            avg_win_pct=round(metrics.avg_win_pct(result), 2),
+            avg_loss_pct=round(metrics.avg_loss_pct(result), 2),
+            expectancy_pct=round(metrics.expectancy_pct(result), 2),
+            avg_hold_days=round(metrics.avg_hold_days(result), 1),
+            max_consecutive_losses=metrics.max_consecutive_losses(result),
         )
 
         # 4. 收益曲线与交易明细
@@ -65,15 +79,18 @@ class BacktestService:
                 ts_code=t.ts_code, buy_date=t.buy_date, sell_date=t.sell_date,
                 buy_price=t.buy_price, sell_price=t.sell_price, shares=t.shares,
                 pnl=t.pnl, pnl_pct=t.pnl_pct, exit_reason=t.exit_reason,
+                hold_days=getattr(t, "hold_days", 0),
             )
             for t in result.trades
         ]
 
         # 5. 基准对比（有数据才做，没有就留空，不用假数据）
         benchmark = self._benchmark(start, end, result)
+        equal_weight = self._equal_weight(frame, result)
 
         return BacktestReport(metrics=report_metrics, equity_curve=curve,
-                              trades=trades, benchmark=benchmark)
+                              trades=trades, benchmark=benchmark,
+                              equal_weight=equal_weight)
 
     def _names(self) -> dict[str, str]:
         """取股票名称映射；数据服务不支持或异常时返回空字典。"""
@@ -85,6 +102,22 @@ class BacktestService:
         except Exception:
             return {}
         return value if isinstance(value, dict) else {}
+
+    def _equal_weight(self, frame, result) -> BenchmarkItem | None:
+        """全市场等权基准：用回测同一份日线自算，不依赖指数行情。"""
+        try:
+            series = equal_weight_index(frame)
+        except Exception:
+            return None
+        if len(series) < 2:
+            return None
+        cmp = compare_with_benchmark(result, series)
+        return BenchmarkItem(
+            benchmark_return_pct=round(cmp.benchmark_return_pct, 2),
+            strategy_return_pct=round(cmp.strategy_return_pct, 2),
+            outperformed=cmp.outperformed,
+            excess_pct=round(cmp.excess_pct, 2),
+        )
 
     def _benchmark(self, start: date, end: date, result) -> BenchmarkItem | None:
         """从数据服务取沪深300日线做对比；拉不到就返回 None，明确标注无数据。"""

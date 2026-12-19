@@ -31,6 +31,20 @@ class ReportPage extends StatelessWidget {
                 _tile('最大回撤', '${m.maxDrawdownPct.toStringAsFixed(2)}%',
                     color: AppColors.down),
                 _tile('交易笔数', '${m.tradeCount}'),
+                _tile('年化收益', signedPct(m.annualizedReturnPct),
+                    color: m.annualizedReturnPct >= 0
+                        ? AppColors.up
+                        : AppColors.down),
+                _tile('年化波动', '${m.annualizedVolatilityPct.toStringAsFixed(1)}%'),
+                _tile('夏普比率', m.sharpeRatio.toStringAsFixed(2)),
+                _tile('卡玛比率', m.calmarRatio.toStringAsFixed(2)),
+                _tile('回撤持续', '${m.maxDrawdownDays} 天'),
+                _tile('利润因子', _ratio(m.profitFactor)),
+                _tile('盈亏比', _ratio(m.payoffRatio)),
+                _tile('单笔期望', signedPct(m.expectancyPct),
+                    color: m.expectancyPct >= 0 ? AppColors.up : AppColors.down),
+                _tile('平均持有', '${m.avgHoldDays.toStringAsFixed(1)} 天'),
+                _tile('最长连亏', '${m.maxConsecutiveLosses} 笔'),
                 _tile('初始资金', money(m.initialCash)),
                 _tile('期末权益', money(m.finalEquity)),
               ],
@@ -46,10 +60,22 @@ class ReportPage extends StatelessWidget {
                     ? AppColors.up
                     : AppColors.down,
               ),
+            if (report.equalWeight != null) ...[
+              const SizedBox(height: 8),
+              NoticeBanner(
+                text: '全市场等权 ${signedPct(report.equalWeight!.benchmarkReturnPct)}，'
+                    '策略 ${signedPct(report.equalWeight!.strategyReturnPct)}，'
+                    '${report.equalWeight!.outperformed ? '跑赢等权' : '跑输等权'} '
+                    '${signedPct(report.equalWeight!.excessPct)}',
+                color: report.equalWeight!.outperformed
+                    ? AppColors.up
+                    : AppColors.down,
+              ),
+            ],
             const SizedBox(height: 16),
             SectionCard(
               title: '收益曲线',
-              subtitle: '已扣除佣金、印花税与滑点',
+              subtitle: '已扣除佣金、印花税与滑点；复权口径（分红再投资）',
               children: [EquityChart(points: report.equityCurve)],
             ),
             const SizedBox(height: 16),
@@ -70,6 +96,7 @@ class ReportPage extends StatelessWidget {
                             DataColumn(label: Text('买入价')),
                             DataColumn(label: Text('卖出价')),
                             DataColumn(label: Text('股数')),
+                            DataColumn(label: Text('持有')),
                             DataColumn(label: Text('盈亏')),
                             DataColumn(label: Text('原因')),
                           ],
@@ -81,6 +108,7 @@ class ReportPage extends StatelessWidget {
                               DataCell(Text(money(t.buyPrice))),
                               DataCell(Text(money(t.sellPrice))),
                               DataCell(Text('${t.shares}')),
+                              DataCell(Text('${t.holdDays}天')),
                               DataCell(Text(
                                 '${money(t.pnl)} (${signedPct(t.pnlPct)})',
                                 style: TextStyle(
@@ -105,4 +133,6 @@ class ReportPage extends StatelessWidget {
         width: 150,
         child: StatTile(label: label, value: value, color: color),
       );
+
+  String _ratio(double? v) => v == null ? '—' : v.toStringAsFixed(2);
 }

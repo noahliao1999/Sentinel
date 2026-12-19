@@ -20,6 +20,7 @@ class TradeItem(BaseModel):
     pnl: float
     pnl_pct: float
     exit_reason: str
+    hold_days: int = 0
 
 
 class BacktestMetrics(BaseModel):
@@ -29,6 +30,19 @@ class BacktestMetrics(BaseModel):
     trade_count: int
     initial_cash: float
     final_equity: float
+    # 风险与交易质量指标（新增，默认值兼容旧调用方）
+    annualized_return_pct: float = 0.0
+    annualized_volatility_pct: float = 0.0
+    sharpe_ratio: float = 0.0
+    calmar_ratio: float = 0.0
+    max_drawdown_days: int = 0
+    profit_factor: float | None = None
+    payoff_ratio: float | None = None
+    avg_win_pct: float = 0.0
+    avg_loss_pct: float = 0.0
+    expectancy_pct: float = 0.0
+    avg_hold_days: float = 0.0
+    max_consecutive_losses: int = 0
 
 
 class BenchmarkItem(BaseModel):
@@ -45,3 +59,4 @@ class BacktestReport(BaseModel):
     equity_curve: list[EquityPoint]
     trades: list[TradeItem]
     benchmark: BenchmarkItem | None = None
+    equal_weight: BenchmarkItem | None = None  # 全市场等权基准（本地日线自算）

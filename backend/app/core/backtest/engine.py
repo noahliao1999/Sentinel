@@ -311,6 +311,7 @@ class BacktestEngine:
             ts_code=pos.ts_code, buy_date=pos.buy_date, sell_date=day,
             buy_price=pos.buy_price, sell_price=exec_price, shares=pos.shares,
             pnl=pnl, pnl_pct=pnl_pct, exit_reason=reason,
+            hold_days=pos.hold_days,
         ))
         if self._on_log:
             self._on_log(

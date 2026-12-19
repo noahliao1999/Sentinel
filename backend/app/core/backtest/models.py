@@ -31,6 +31,7 @@ class Trade:
     pnl: float        # 净利润（扣成本后）
     pnl_pct: float    # 收益率（相对买入金额）
     exit_reason: str  # 止盈 / 止损 / 到期 / 移动止损
+    hold_days: int = 0  # 实际持有交易日数
 
 
 @dataclass

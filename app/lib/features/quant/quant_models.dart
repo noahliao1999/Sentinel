@@ -147,6 +147,7 @@ class TradeRow {
     required this.pnl,
     required this.pnlPct,
     required this.exitReason,
+    this.holdDays = 0,
   });
 
   final String code;
@@ -158,6 +159,7 @@ class TradeRow {
   final double pnl;
   final double pnlPct;
   final String exitReason;
+  final int holdDays;
 
   factory TradeRow.fromJson(Map<String, dynamic> json) => TradeRow(
         code: json['ts_code']?.toString() ?? '',
@@ -169,6 +171,7 @@ class TradeRow {
         pnl: asDouble(json['pnl']),
         pnlPct: asDouble(json['pnl_pct']),
         exitReason: json['exit_reason']?.toString() ?? '',
+        holdDays: asInt(json['hold_days']),
       );
 }
 
@@ -180,6 +183,18 @@ class BacktestMetrics {
     required this.tradeCount,
     required this.initialCash,
     required this.finalEquity,
+    this.annualizedReturnPct = 0,
+    this.annualizedVolatilityPct = 0,
+    this.sharpeRatio = 0,
+    this.calmarRatio = 0,
+    this.maxDrawdownDays = 0,
+    this.profitFactor,
+    this.payoffRatio,
+    this.avgWinPct = 0,
+    this.avgLossPct = 0,
+    this.expectancyPct = 0,
+    this.avgHoldDays = 0,
+    this.maxConsecutiveLosses = 0,
   });
 
   final double totalReturnPct;
@@ -188,6 +203,18 @@ class BacktestMetrics {
   final int tradeCount;
   final double initialCash;
   final double finalEquity;
+  final double annualizedReturnPct;
+  final double annualizedVolatilityPct;
+  final double sharpeRatio;
+  final double calmarRatio;
+  final int maxDrawdownDays;
+  final double? profitFactor;
+  final double? payoffRatio;
+  final double avgWinPct;
+  final double avgLossPct;
+  final double expectancyPct;
+  final double avgHoldDays;
+  final int maxConsecutiveLosses;
 
   factory BacktestMetrics.fromJson(Map<String, dynamic> json) => BacktestMetrics(
         totalReturnPct: asDouble(json['total_return_pct']),
@@ -196,6 +223,21 @@ class BacktestMetrics {
         tradeCount: asInt(json['trade_count']),
         initialCash: asDouble(json['initial_cash']),
         finalEquity: asDouble(json['final_equity']),
+        annualizedReturnPct: asDouble(json['annualized_return_pct']),
+        annualizedVolatilityPct: asDouble(json['annualized_volatility_pct']),
+        sharpeRatio: asDouble(json['sharpe_ratio']),
+        calmarRatio: asDouble(json['calmar_ratio']),
+        maxDrawdownDays: asInt(json['max_drawdown_days']),
+        profitFactor: json['profit_factor'] == null
+            ? null
+            : asDouble(json['profit_factor']),
+        payoffRatio:
+            json['payoff_ratio'] == null ? null : asDouble(json['payoff_ratio']),
+        avgWinPct: asDouble(json['avg_win_pct']),
+        avgLossPct: asDouble(json['avg_loss_pct']),
+        expectancyPct: asDouble(json['expectancy_pct']),
+        avgHoldDays: asDouble(json['avg_hold_days']),
+        maxConsecutiveLosses: asInt(json['max_consecutive_losses']),
       );
 }
 
@@ -226,12 +268,14 @@ class BacktestReport {
     required this.equityCurve,
     required this.trades,
     this.benchmark,
+    this.equalWeight,
   });
 
   final BacktestMetrics metrics;
   final List<EquityPoint> equityCurve;
   final List<TradeRow> trades;
   final BenchmarkInfo? benchmark;
+  final BenchmarkInfo? equalWeight;
 
   factory BacktestReport.fromJson(Map<String, dynamic> json) => BacktestReport(
         metrics: BacktestMetrics.fromJson(
@@ -248,5 +292,9 @@ class BacktestReport {
             ? null
             : BenchmarkInfo.fromJson(
                 Map<String, dynamic>.from(json['benchmark'] as Map)),
+        equalWeight: json['equal_weight'] == null
+            ? null
+            : BenchmarkInfo.fromJson(
+                Map<String, dynamic>.from(json['equal_weight'] as Map)),
       );
 }
