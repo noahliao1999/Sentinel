@@ -38,6 +38,83 @@ class StrategyGroup {
       );
 }
 
+/// 单年数据概况（来自 /api/v1/data/status 的 summary.files）。
+class DataYearInfo {
+  const DataYearInfo({
+    required this.year,
+    required this.rows,
+    required this.stocks,
+    required this.tradingDays,
+    required this.start,
+    required this.end,
+    required this.sizeBytes,
+  });
+
+  final int year;
+  final int rows;
+  final int stocks;
+  final int tradingDays;
+  final String? start;
+  final String? end;
+  final int sizeBytes;
+
+  factory DataYearInfo.fromJson(Map<String, dynamic> json) => DataYearInfo(
+        year: asInt(json['year']),
+        rows: asInt(json['rows']),
+        stocks: asInt(json['stocks']),
+        tradingDays: asInt(json['trading_days']),
+        start: json['start']?.toString(),
+        end: json['end']?.toString(),
+        sizeBytes: asInt(json['size_bytes']),
+      );
+}
+
+/// 本机已有日线数据的概况：回答"现在有哪些数据"，也是拉取弹窗的数据源。
+class DataSummary {
+  const DataSummary({
+    required this.hasData,
+    required this.years,
+    required this.start,
+    required this.end,
+    required this.tradingDays,
+    required this.rows,
+    required this.stocks,
+    required this.sizeBytes,
+    required this.files,
+  });
+
+  final bool hasData;
+  final List<int> years;
+  final String? start;
+  final String? end;
+  final int tradingDays;
+  final int rows;
+  final int stocks;
+  final int sizeBytes;
+  final List<DataYearInfo> files;
+
+  factory DataSummary.fromJson(Map<String, dynamic> json) {
+    final files = ((json['files'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => DataYearInfo.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    return DataSummary(
+      hasData: json['has_data'] as bool? ?? files.isNotEmpty,
+      years: ((json['years'] as List?) ?? const [])
+          .map((e) => asInt(e))
+          .where((e) => e > 0)
+          .toList(),
+      start: json['start']?.toString(),
+      end: json['end']?.toString(),
+      tradingDays: asInt(json['trading_days']),
+      rows: asInt(json['rows']),
+      stocks: asInt(json['stocks']),
+      sizeBytes: asInt(json['size_bytes']),
+      files: files,
+    );
+  }
+}
+
 /// 把界面上的分组参数还原成后端 StrategyParams 结构。
 Map<String, dynamic> buildParams(List<StrategyGroup> groups) => {
       for (final group in groups)

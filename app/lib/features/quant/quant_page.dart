@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
+import '../../core/format.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
 import 'odds_page.dart';
@@ -29,9 +30,8 @@ class _QuantPageState extends State<QuantPage> {
   final _endController = TextEditingController();
   final Map<StrategyField, TextEditingController> _fieldControllers = {};
 
-  List<int> _availableYears = [];
+  DataSummary? _summary;
   List<StrategyGroup> _groups = [];
-  int _years = 1;
 
   String? _error;
   String _message = '';
@@ -83,7 +83,7 @@ class _QuantPageState extends State<QuantPage> {
     }
     if (connected) {
       try {
-        _availableYears = await _repo.dataStatus();
+        _summary = await _repo.dataSummary();
       } catch (e) {
         errors.add('数据状态：$e');
       }
@@ -150,16 +150,26 @@ class _QuantPageState extends State<QuantPage> {
     _tokenController.text = token;
   }
 
-  Future<void> _pull() {
+  Future<void> _startPull(int years) async {
     final token = _tokenController.text.trim();
     if (token.isEmpty) {
-      setState(() => _error = '还没有填 Tushare Token，请点右上角「连接设置」填好再来');
-      return Future.value();
+      throw Exception('还没有填 Tushare Token，请点右上角「连接设置」填好再来');
     }
-    return _run(() async {
-      _pullTaskId = await _repo.startPull(token: token, years: _years);
+    final taskId = await _repo.startPull(token: token, years: years);
+    if (!mounted) return;
+    setState(() {
+      _error = null;
+      _pullTaskId = taskId;
       _message = '数据拉取任务已提交，正在后台执行…';
     });
+  }
+
+  Future<void> _openData() async {
+    if (_busy || _pullTaskId != null) return;
+    await showDialog<bool>(
+      context: context,
+      builder: (_) => _DataDialog(summary: _summary, onPull: _startPull),
+    );
   }
 
   Future<void> _startBacktest() {
@@ -188,7 +198,7 @@ class _QuantPageState extends State<QuantPage> {
           _pullTaskId = null;
           _message = status['message']?.toString() ?? '拉取结束';
           if (s == 'error') _error = status['error']?.toString();
-          _loadDataStatus();
+          _loadDataSummary();
         } else if (s == 'running') {
           setState(() =>
               _message = '拉取中 ${status['done']}/${status['total']} · ${status['message']}');
@@ -224,10 +234,10 @@ class _QuantPageState extends State<QuantPage> {
     }
   }
 
-  Future<void> _loadDataStatus() async {
+  Future<void> _loadDataSummary() async {
     try {
-      final years = await _repo.dataStatus();
-      if (mounted) setState(() => _availableYears = years);
+      final summary = await _repo.dataSummary();
+      if (mounted) setState(() => _summary = summary);
     } catch (_) {
       // 拉取完成后的刷新失败不影响主流程
     }
@@ -268,36 +278,10 @@ class _QuantPageState extends State<QuantPage> {
                 color: AppColors.down,
               ),
             ),
-          SectionCard(
-            title: '① 拉取历史数据',
-            subtitle: _availableYears.isEmpty
-                ? '本机还没有日线数据'
-                : '已有年份：${_availableYears.join('、')}',
-            children: [
-              Wrap(
-                spacing: 10,
-                children: [1, 3, 5, 10].map((year) {
-                  return ChoiceChip(
-                    label: Text('$year 年'),
-                    selected: _years == year,
-                    onSelected: (_) => setState(() => _years = year),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  onPressed: _busy || _pullTaskId != null ? null : _pull,
-                  icon: const Icon(Icons.download),
-                  label: const Text('开始拉取'),
-                ),
-              ),
-            ],
-          ),
+          _dataSummaryBar(),
           const SizedBox(height: 16),
           SectionCard(
-            title: '② 策略参数',
+            title: '① 策略参数',
             subtitle: '每项都配了大白话说明，只改数字即可；默认值来自需求文档',
             children: _groups.isEmpty
                 ? const [EmptyHint(text: '尚未加载参数，请先确认服务地址')]
@@ -322,7 +306,7 @@ class _QuantPageState extends State<QuantPage> {
           ),
           const SizedBox(height: 16),
           SectionCard(
-            title: '③ 运行回测',
+            title: '② 运行回测',
             subtitle: '用历史数据逐日模拟，先看能不能赚钱，再考虑实盘',
             children: [
               Row(
@@ -355,7 +339,7 @@ class _QuantPageState extends State<QuantPage> {
           ),
           const SizedBox(height: 16),
           SectionCard(
-            title: '④ 出手胜率',
+            title: '③ 出手胜率',
             subtitle: '看今日符合策略的票，历史上同类信号赢面多大；与回测互补',
             children: [
               Align(
@@ -373,6 +357,80 @@ class _QuantPageState extends State<QuantPage> {
             ],
           ),
           const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  Widget _dataSummaryBar() {
+    final s = _summary;
+    final hasData = s?.hasData ?? false;
+    final title = hasData
+        ? '本地行情数据 ${s!.start ?? ''} ~ ${s.end ?? ''}'
+        : '还没有本地行情数据';
+    final detail = hasData
+        ? '${s!.years.length} 个年份 · ${thousands(s.tradingDays)} 个交易日 · '
+            '${thousands(s.stocks)} 只股票 · ${countLabel(s.rows)}条 · ${fileSize(s.sizeBytes)}'
+        : '回测和出手胜率都要先拉一次历史数据（只需拉一次，之后自动增量）';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: hasData
+              ? AppColors.line
+              : AppColors.warn.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            hasData ? Icons.storage_outlined : Icons.storage_rounded,
+            size: 18,
+            color: hasData ? AppColors.primary : AppColors.warn,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.ink,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  detail,
+                  style: const TextStyle(fontSize: 11, color: AppColors.muted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          OutlinedButton.icon(
+            onPressed: _busy || _pullTaskId != null ? null : _openData,
+            icon: Icon(
+              _pullTaskId != null ? Icons.sync : Icons.tune,
+              size: 15,
+            ),
+            label: Text(_pullTaskId != null
+                ? '拉取中…'
+                : (hasData ? '数据管理' : '拉取数据')),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.inkSoft,
+              side: const BorderSide(color: AppColors.lineStrong),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              textStyle:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+            ),
+          ),
         ],
       ),
     );
@@ -561,6 +619,205 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
           onPressed: _busy ? null : _save,
           child: const Text('保存并连接'),
         ),
+      ],
+    );
+  }
+}
+
+/// 数据管理弹窗：历史数据是一次性拉取操作，收在这里；同时展示本机已有数据明细。
+class _DataDialog extends StatefulWidget {
+  const _DataDialog({required this.summary, required this.onPull});
+
+  final DataSummary? summary;
+  final Future<void> Function(int years) onPull;
+
+  @override
+  State<_DataDialog> createState() => _DataDialogState();
+}
+
+class _DataDialogState extends State<_DataDialog> {
+  int _years = 1;
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _pull() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onPull(_years);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.summary;
+    final hasData = s?.hasData ?? false;
+    return AlertDialog(
+      title: const Text('数据管理'),
+      content: SizedBox(
+        width: 580,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (hasData) ...[
+                Text(
+                  '已有数据 ${s!.start ?? ''} ~ ${s.end ?? ''}',
+                  style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.ink),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${s.years.length} 个年份 · ${thousands(s.tradingDays)} 个交易日 · '
+                  '${thousands(s.stocks)} 只股票 · ${countLabel(s.rows)}条 · ${fileSize(s.sizeBytes)}',
+                  style: const TextStyle(fontSize: 11, color: AppColors.muted),
+                ),
+                const SizedBox(height: 12),
+                _yearTable(s.files),
+              ] else
+                const EmptyHint(text: '本机还没有历史数据，先在下面拉取一次'),
+              const SizedBox(height: 18),
+              const Divider(height: 1, color: AppColors.line),
+              const SizedBox(height: 16),
+              const Text(
+                '补拉历史数据',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                '只需拉一次；已拉过的交易日会自动跳过，只补缺的部分。选 1 年就是补最近一年。',
+                style: TextStyle(fontSize: 11, color: AppColors.muted, height: 1.5),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 10,
+                children: [1, 3, 5, 10].map((year) {
+                  return ChoiceChip(
+                    label: Text('$year 年'),
+                    selected: _years == year,
+                    onSelected: _busy
+                        ? null
+                        : (_) => setState(() => _years = year),
+                  );
+                }).toList(),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!,
+                    style: const TextStyle(fontSize: 12, color: AppColors.up)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('关闭'),
+        ),
+        FilledButton.icon(
+          onPressed: _busy ? null : _pull,
+          icon: _busy
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.download, size: 16),
+          label: Text(_busy ? '提交中…' : '开始拉取'),
+        ),
+      ],
+    );
+  }
+
+  Widget _yearTable(List<DataYearInfo> files) {
+    Widget row({
+      required String year,
+      required String days,
+      required String stocks,
+      required String span,
+      required String size,
+      bool header = false,
+    }) {
+      final size0 = header ? 11.0 : 12.0;
+      final color = header ? AppColors.muted : AppColors.inkSoft;
+      final numberStyle =
+          AppTheme.number.copyWith(fontSize: size0, color: color);
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+                color: AppColors.line.withValues(alpha: 0.6), width: 1),
+          ),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 64,
+              child: Text(
+                year,
+                style: TextStyle(
+                  fontSize: size0,
+                  color: header ? AppColors.muted : AppColors.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 76,
+              child: Text(days, style: numberStyle, textAlign: TextAlign.right),
+            ),
+            SizedBox(
+              width: 84,
+              child: Text(stocks,
+                  style: numberStyle, textAlign: TextAlign.right),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(span, style: numberStyle),
+              ),
+            ),
+            SizedBox(
+              width: 64,
+              child: Text(size, style: numberStyle, textAlign: TextAlign.right),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        row(
+            year: '年份',
+            days: '交易日',
+            stocks: '股票数',
+            span: '覆盖区间',
+            size: '大小',
+            header: true),
+        ...files.map((f) => row(
+              year: '${f.year}',
+              days: thousands(f.tradingDays),
+              stocks: thousands(f.stocks),
+              span: '${f.start ?? '-'} ~ ${f.end ?? '-'}',
+              size: fileSize(f.sizeBytes),
+            )),
       ],
     );
   }

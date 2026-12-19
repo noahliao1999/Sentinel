@@ -18,12 +18,10 @@ class QuantRepository {
 
   Future<void> clearToken() => _api.delete('/api/v1/config/token');
 
-  Future<List<int>> dataStatus() async {
+  Future<DataSummary> dataSummary() async {
     final data = await _api.get('/api/v1/data/status') as Map;
-    final years = (data['available_years'] as List?) ?? const [];
-    return years.map((e) => e is num ? e.toInt() : int.tryParse('$e') ?? 0)
-        .where((e) => e > 0)
-        .toList();
+    return DataSummary.fromJson(
+        Map<String, dynamic>.from(data['summary'] as Map? ?? {}));
   }
 
   Future<String> startPull({
