@@ -125,11 +125,29 @@ class RiskParams(BaseModel):
     )
 
 
+class UniverseParams(BaseModel):
+    """六、股票池过滤：先排掉不该碰的票，再看策略信号。"""
+
+    exclude_st: bool = Field(
+        default=True,
+        json_schema_extra=_help("剔除 ST/*ST/退市整理股（需本地行业缓存带股票名称）"),
+    )
+    min_list_days: int = Field(
+        default=60, ge=0,
+        json_schema_extra=_help("上市不足 N 个交易日的次新股不碰（0=关闭）"),
+    )
+    min_amount_wan: float = Field(
+        default=3000.0, ge=0,
+        json_schema_extra=_help("当日成交额低于 N 万元不碰（太冷门成交不可信；0=关闭）"),
+    )
+
+
 class StrategyParams(BaseModel):
-    """完整策略参数：五阶段分组。界面按这个结构渲染参数表。"""
+    """完整策略参数：五阶段分组 + 股票池过滤。界面按这个结构渲染参数表。"""
 
     trend: TrendParams = Field(default_factory=TrendParams)
     volume: VolumeParams = Field(default_factory=VolumeParams)
     position: PositionParams = Field(default_factory=PositionParams)
     price: PriceParams = Field(default_factory=PriceParams)
     risk: RiskParams = Field(default_factory=RiskParams)
+    universe: UniverseParams = Field(default_factory=UniverseParams)

@@ -18,6 +18,7 @@ from .indicators import (
 )
 from ..backtest.adjust import with_adjusted
 from .params import StrategyParams
+from .universe import universe_note
 
 
 @dataclass
@@ -39,16 +40,17 @@ class FilterResult:
     stages: list[StageResult]
     support: float = 0.0     # 支撑位（近N日低点）
     resistance: float = 0.0  # 压力位（近N日高点）
+    universe_note: str = ""  # 被股票池规则剔除的原因（空=合格）
 
     @property
     def passed(self) -> bool:
-        """全部阶段通过才算入选。
+        """全部阶段通过且不属于被剔除的股票池才算入选。
 
         数据不可得的阶段以 passed=True + available=False 表示"未验证、不否决"，
         这样 200 积分档拿不到 daily_basic 时系统仍能工作；不可得会在 reasons 里
         明确标注，绝不静默当作 0。
         """
-        return all(s.passed for s in self.stages)
+        return all(s.passed for s in self.stages) and not self.universe_note
 
     @property
     def has_unverified(self) -> bool:
@@ -57,11 +59,15 @@ class FilterResult:
 
     @property
     def reasons(self) -> list[str]:
-        return [f"{s.name}：{s.reason}" for s in self.stages]
+        out = [f"{s.name}：{s.reason}" for s in self.stages]
+        if self.universe_note:
+            out.append(f"股票池过滤：{self.universe_note}")
+        return out
 
 
 def screen(ts_code: str, day: date, history: pd.DataFrame, params: StrategyParams,
-           volume_ratio: float | None = None, turnover_pct: float | None = None) -> FilterResult:
+           volume_ratio: float | None = None, turnover_pct: float | None = None,
+           name: str = "") -> FilterResult:
     """对一只股票截至 day 的历史做五阶段筛选。
 
     history 需含列：trade_date, open, high, low, close（按日期升序，最后一行是 day）。
@@ -129,5 +135,14 @@ def screen(ts_code: str, day: date, history: pd.DataFrame, params: StrategyParam
     # 五、风控参数只用于卖出，不作为买入筛选条件
     stages.append(StageResult("风控", True, "买入后按止盈止损和持有天数管理"))
 
+    amount_wan = None
+    if "amount" in history.columns and len(history):
+        try:
+            raw_amount = float(history["amount"].iloc[-1])
+            amount_wan = raw_amount / 10.0  # 千元 -> 万元
+        except (TypeError, ValueError):
+            amount_wan = None
+    note = universe_note(params.universe, name=name, bars=len(history),
+                         amount_wan=amount_wan)
     return FilterResult(ts_code=ts_code, day=day, stages=stages,
-                        support=support, resistance=resistance)
+                        support=support, resistance=resistance, universe_note=note or "")

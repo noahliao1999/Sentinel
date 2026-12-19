@@ -90,7 +90,7 @@ def analyze(data: pd.DataFrame, target_day: date,
     d["trade_date"] = pd.to_datetime(d["trade_date"]).dt.date
 
     # 同一套信号口径：一次算出所有 (code, day) 是否通过筛选
-    passed = passed_set(d, params)
+    passed = passed_set(d, params, names=names)
 
     # 一次遍历把信号按股票归类：目标日=候选，之前=历史样本。
     # 避免"对每只候选股扫描整个 passed 集合"的 O(N²) 瓶颈。

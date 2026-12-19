@@ -12,9 +12,11 @@ import pandas as pd
 
 from ..backtest.adjust import with_adjusted
 from .params import StrategyParams
+from .universe import eligible_mask
 
 
-def passed_set(data: pd.DataFrame, params: StrategyParams | None = None) -> set[tuple[str, date]]:
+def passed_set(data: pd.DataFrame, params: StrategyParams | None = None,
+               names: dict[str, str] | None = None) -> set[tuple[str, date]]:
     """返回所有通过筛选的 (股票代码, 交易日) 集合。
 
     数据不可得的量比/换手率按"未验证、不否决"处理，与 filters.screen 一致。
@@ -57,6 +59,9 @@ def passed_set(data: pd.DataFrame, params: StrategyParams | None = None) -> set[
             & (gain <= params.position.max_recent_gain_pct)
         )
         mask = trend_ok.fillna(False) & position_ok.fillna(False)
+
+        # 股票池过滤：ST / 次新 / 成交额过低 先剔除（与 filters.screen 同口径）
+        mask = mask & eligible_mask(g, params.universe, names=names, code=code)
 
         for day in g.loc[mask, "trade_date"]:
             result.add((code, day))

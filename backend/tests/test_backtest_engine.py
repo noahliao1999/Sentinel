@@ -63,7 +63,9 @@ def test_cost_breakdown():
     s = sell_cost(100000, cfg)
     assert b.stamp_tax == 0.0           # 买入无印花税
     assert abs(b.commission - 30.0) < 1e-6   # 万三
-    assert abs(s.stamp_tax - 100.0) < 1e-6   # 千一
+    assert abs(s.stamp_tax - 50.0) < 1e-6    # 印花税万五（2023-08-28 起减半）
+    assert abs(b.transfer_fee - 1.0) < 1e-6  # 过户费 0.001% 双向
+    assert abs(s.transfer_fee - 1.0) < 1e-6
     assert s.total > b.total
 
 

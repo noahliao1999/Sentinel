@@ -84,7 +84,7 @@ class BacktestEngine:
         if passed is None:
             if on_progress:
                 on_progress(0, 0, "正在批量计算选股信号…")
-            passed = passed_set(data, self.params)
+            passed = passed_set(data, self.params, names=self._names)
         if on_log:
             on_log(f"选股筛选完成：区间内共有 {len(passed):,} 个「股票-交易日」通过筛选")
 

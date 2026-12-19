@@ -35,7 +35,7 @@ def test_strategy_params_endpoint():
     r = client.get("/api/v1/strategy/params")
     assert r.status_code == 200
     groups = r.json()["groups"]
-    assert len(groups) == 5
+    assert len(groups) == 6
     assert all(g["fields"] for g in groups)
     # 每项都带大白话标签
     assert all(f["label"] for g in groups for f in g["fields"])

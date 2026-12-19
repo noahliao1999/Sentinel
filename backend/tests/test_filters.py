@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 from backend.app.core.strategy.filters import screen
-from backend.app.core.strategy.params import StrategyParams
+from backend.app.core.strategy.params import StrategyParams, UniverseParams
 
 
 def make_history(days=60, base=10.0, trend_up=True):
@@ -74,8 +74,9 @@ def test_ma_window_changes_screen_result():
     day = df["trade_date"].max()
 
     from backend.app.core.strategy.params import TrendParams
-    fast = StrategyParams(trend=TrendParams(ma_window=5, max_deviation_pct=30))
-    slow = StrategyParams(trend=TrendParams(ma_window=20, max_deviation_pct=30))
+    uni = UniverseParams(min_list_days=0)
+    fast = StrategyParams(trend=TrendParams(ma_window=5, max_deviation_pct=30), universe=uni)
+    slow = StrategyParams(trend=TrendParams(ma_window=20, max_deviation_pct=30), universe=uni)
     assert screen("X", day, df, fast).passed is True
     assert screen("X", day, df, slow).passed is False
     assert ("X", day) in passed_set(df, fast)
@@ -102,19 +103,20 @@ def test_drawdown_window_and_gain_window_are_effective():
     day = df["trade_date"].max()
 
     trend = TrendParams(ma_window=20, max_deviation_pct=30)
+    uni = UniverseParams(min_list_days=0)
     # 全部历史看回撤：50 -> 24 回撤 52%，位置合格
-    full = StrategyParams(trend=trend, position=PositionParams(
+    full = StrategyParams(trend=trend, universe=uni, position=PositionParams(
         drawdown_window=0, min_drawdown_pct=35, gain_window=20, max_recent_gain_pct=20))
     # 只看近 5 天高点：最高就是 24，回撤 0%，位置不合格
-    recent = StrategyParams(trend=trend, position=PositionParams(
+    recent = StrategyParams(trend=trend, universe=uni, position=PositionParams(
         drawdown_window=5, min_drawdown_pct=35, gain_window=20, max_recent_gain_pct=20))
     assert screen("X", day, df, full).passed is True
     assert screen("X", day, df, recent).passed is False
 
     # 涨幅窗口：近 20 日从 20 到 24 涨 20% 超 10% 拒绝；只看近 3 日只涨约 7% 合格
-    short_gain = StrategyParams(trend=trend, position=PositionParams(
+    short_gain = StrategyParams(trend=trend, universe=uni, position=PositionParams(
         drawdown_window=0, min_drawdown_pct=35, gain_window=3, max_recent_gain_pct=10))
-    long_gain = StrategyParams(trend=trend, position=PositionParams(
+    long_gain = StrategyParams(trend=trend, universe=uni, position=PositionParams(
         drawdown_window=0, min_drawdown_pct=35, gain_window=20, max_recent_gain_pct=10))
     assert screen("X", day, df, short_gain).passed is True
     assert screen("X", day, df, long_gain).passed is False
