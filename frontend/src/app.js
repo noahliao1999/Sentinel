@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { renderReport } from './result.js';
 
 const TOKEN_KEY = 'sentinel_token';
+let tokenCache = '';     // 本机服务端保存的 Token，跨浏览器/端口共享
 let paramsTree = null;   // 从后端取回的参数结构
 let reportCache = null;
 
@@ -47,18 +48,33 @@ function showError(panel, msg) {
 /* 步骤1：Token */
 async function renderToken() {
   const panel = el('panel-token');
-  const saved = localStorage.getItem(TOKEN_KEY) || '';
+  // 从本机服务读取；服务不可用时退回浏览器本地，保证页面仍能操作
+  try { tokenCache = (await api.getToken()).token || ''; } catch (_) { tokenCache = ''; }
+  let saved = tokenCache;
+  if (!saved) {
+    saved = localStorage.getItem(TOKEN_KEY) || '';
+    if (saved) { try { await api.saveToken(saved); tokenCache = saved; } catch (_) {} }
+  }
+  const safeValue = saved.replace(/"/g, '&quot;');
   panel.innerHTML = `
     <h2>第一步：填 Tushare Token</h2>
-    <p class="hint">只需填一次，之后都保存在这台电脑的浏览器里。Token 不会上传到别人的服务器。</p>
+    <p class="hint">只需填一次，保存在这台电脑的 ~/vigil-data/token.txt（仅本人可读）。换浏览器或端口也能读到，不会上传到外部服务器。</p>
     <label>Tushare Token</label>
-    <input type="password" id="token-input" value="${saved}" placeholder="粘贴你的 Tushare Token">
+    <input type="password" id="token-input" value="${safeValue}" placeholder="粘贴你的 Tushare Token">
     <div><button id="save-token">保存并下一步</button></div>
     <p class="note">没有 Token？到 tushare.pro 注册后，在个人主页获取。</p>`;
-  el('save-token').onclick = () => {
+  if (saved) el('tab-token').classList.add('done');
+  el('save-token').onclick = async () => {
     const value = el('token-input').value.trim();
     if (!value) { alert('请先填写 Token'); return; }
-    localStorage.setItem(TOKEN_KEY, value);
+    try {
+      await api.saveToken(value);
+      tokenCache = value;
+      localStorage.setItem(TOKEN_KEY, value);  // 兼容旧数据与无服务场景
+    } catch (e) {
+      showError(panel, '保存失败：' + e.message);
+      return;
+    }
     el('tab-token').classList.add('done');
     renderPull();
     goto('pull');
@@ -86,7 +102,7 @@ async function renderPull() {
       ${status.available_years.length ? '已有数据年份：' + status.available_years.join('、') : '还没有数据，先拉一次吧'}
     </div>`;
   el('start-pull').onclick = async () => {
-    const token = localStorage.getItem(TOKEN_KEY);
+    const token = tokenCache || localStorage.getItem(TOKEN_KEY);
     if (!token) { alert('请先填 Token'); return; }
     const btn = el('start-pull');
     btn.disabled = true;

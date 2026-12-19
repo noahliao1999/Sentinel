@@ -17,6 +17,10 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request('/health'),
+  getToken: () => request('/api/v1/config/token'),
+  saveToken: (token) => request('/api/v1/config/token', {
+    method: 'PUT', body: JSON.stringify({ token }),
+  }),
   dataStatus: () => request('/api/v1/data/status'),
   dataCheck: (start, end) => request(`/api/v1/data/check?start=${start}&end=${end}`),
   startPull: (payload) => request('/api/v1/data/pull', {
