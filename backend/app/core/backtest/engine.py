@@ -95,6 +95,11 @@ class BacktestEngine:
                 if bar is None:
                     continue
                 pos.hold_days += 1
+                # 移动止损：用截至昨日的持仓最高价上移止损线，避免用到今日盘中信息
+                if risk.trailing_stop_pct > 0 and pos.peak_price > 0:
+                    trail = pos.peak_price * (1 - risk.trailing_stop_pct / 100.0)
+                    if trail > pos.stop_loss_price:
+                        pos.stop_loss_price = trail
                 exit_reason, exit_price = self._check_exit(
                     pos, pd.Series({"high": bar.high, "low": bar.low, "close": bar.close})
                 )
@@ -102,6 +107,8 @@ class BacktestEngine:
                     self._close_position(account, pos, exit_reason, exit_price, day)
                     if account.trades and account.trades[-1].pnl <= 0:
                         last_loss_day = day
+                else:
+                    pos.peak_price = max(pos.peak_price, float(bar.high))
 
             # 账户级止损：权益从历史最高点回撤超过阈值 → 全部平仓并停止开新仓
             mark = {code: float(bars[code].close) for code in account.positions if code in bars}
@@ -127,6 +134,7 @@ class BacktestEngine:
                 can_buy = (day - last_loss_day).days >= risk.cooldown_days_after_loss
 
             if can_buy:
+                budget = equity_now * risk.position_size_pct / 100.0
                 for code, bar in bars.items():
                     if code in account.positions or (code, day) not in passed:
                         continue
@@ -134,7 +142,7 @@ class BacktestEngine:
                     if close <= 0:
                         continue
                     cash_before = account.cash
-                    self._open_position(account, code, day, close, None)
+                    self._open_position(account, code, day, close, None, budget=budget)
                     if account.cash < cash_before:  # 真的开成了仓
                         last_entry_day = day
                         break
@@ -174,12 +182,16 @@ class BacktestEngine:
         return close * (1 + self.costs.slippage_pct / 100.0)
 
     def _open_position(self, account: Account, code: str, day: date, close: float,
-                       result=None) -> None:
-        """开仓：按可用现金买最大整数手（100 股）。result 保留兼容，不参与撮合。"""
+                       result=None, budget: float | None = None) -> None:
+        """开仓：按可用资金买最大整数手（100 股）。result 保留兼容，不参与撮合。
+
+        budget 为这笔最多可动用的金额（单笔仓位比例），None 表示用全部现金。
+        """
         exec_price = self._buy_exec_price(close)
         if exec_price <= 0:
             return
-        max_shares = int(account.cash // (exec_price * 100)) * 100
+        available = account.cash if budget is None else min(account.cash, budget)
+        max_shares = int(available // (exec_price * 100)) * 100
         if max_shares <= 0:
             return
         amount = exec_price * max_shares
@@ -195,6 +207,7 @@ class BacktestEngine:
             ts_code=code, buy_date=day, buy_price=exec_price, shares=max_shares,
             stop_loss_price=exec_price * (1 - self.params.risk.stop_loss_pct / 100.0),
             take_profit_price=exec_price * (1 + self.params.risk.take_profit_pct / 100.0),
+            peak_price=exec_price,
         )
 
     def _close_position(self, account: Account, pos: Position, reason: str,

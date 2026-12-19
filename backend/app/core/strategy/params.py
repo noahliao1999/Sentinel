@@ -17,6 +17,10 @@ class TrendParams(BaseModel):
 
     long_term_up: bool = Field(default=True, json_schema_extra=_help("只看长期走好的票"))
     above_ma: bool = Field(default=True, json_schema_extra=_help("股价要在均线之上"))
+    ma_window: int = Field(
+        default=20, ge=2,
+        json_schema_extra=_help("用多少天的均线判断趋势（20=短期，60/120=更长期）"),
+    )
     max_deviation_pct: float = Field(
         default=8.0, ge=0,
         json_schema_extra=_help("涨太多不追（偏离均线不超过这个百分比）"),
@@ -79,6 +83,10 @@ class RiskParams(BaseModel):
         default=5.0, gt=0,
         json_schema_extra=_help("亏到这个百分比无条件走（止损）"),
     )
+    trailing_stop_pct: float = Field(
+        default=0.0, ge=0,
+        json_schema_extra=_help("移动止损：从持有后的最高价回落这么多就卖（0=关闭）"),
+    )
     max_hold_days: int = Field(
         default=10, gt=0,
         json_schema_extra=_help("最多持有天数，到期没涨就退"),
@@ -86,6 +94,10 @@ class RiskParams(BaseModel):
     max_open_positions: int = Field(
         default=1, ge=1,
         json_schema_extra=_help("同时最多拿几只票（越少出手越谨慎）"),
+    )
+    position_size_pct: float = Field(
+        default=100.0, gt=0, le=100,
+        json_schema_extra=_help("每笔买入最多用账户资金的百分之多少（想同时拿多只票就调小，如30）"),
     )
     min_days_between_entries: int = Field(
         default=10, ge=0,

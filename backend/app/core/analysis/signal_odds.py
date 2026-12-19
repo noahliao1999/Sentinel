@@ -146,6 +146,7 @@ def _simulate_one(i: int, days: list, high, low, close, risk,
 
     stop = buy_exec * (1 - risk.stop_loss_pct / 100.0)
     take = buy_exec * (1 + risk.take_profit_pct / 100.0)
+    peak = buy_exec
 
     # 用固定名义金额算费用，与引擎 _open_position / _close_position 同口径
     shares = int(NOTIONAL // (buy_exec * 100)) * 100
@@ -158,6 +159,11 @@ def _simulate_one(i: int, days: list, high, low, close, risk,
     max_hold = risk.max_hold_days
     for j in range(i + 1, n):
         hold_days = j - i
+        # 移动止损：用截至昨日的最高价上移止损线（与引擎一致）
+        if risk.trailing_stop_pct > 0:
+            trail = peak * (1 - risk.trailing_stop_pct / 100.0)
+            if trail > stop:
+                stop = trail
         # 同日双触发按止损先（与引擎一致）
         if low[j] <= stop:
             return _finish(sig_day, days[j], stop, shares, buy_amount, buy_fee, "止损", costs)
@@ -166,6 +172,7 @@ def _simulate_one(i: int, days: list, high, low, close, risk,
         if hold_days >= max_hold:
             return _finish(sig_day, days[j], float(close[j]), shares,
                            buy_amount, buy_fee, "到期", costs)
+        peak = max(peak, float(high[j]))
     return None  # 数据用完仍未平仓：样本不完整，排除
 
 

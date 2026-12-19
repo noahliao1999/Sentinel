@@ -73,7 +73,7 @@ def screen(ts_code: str, day: date, history: pd.DataFrame, params: StrategyParam
     last_close = float(close.iloc[-1])
 
     # 一、大方向
-    ma_line = ma(close, 20)
+    ma_line = ma(close, params.trend.ma_window)
     ma_value = float(ma_line.iloc[-1]) if ma_line.notna().any() else 0.0
     above = params.trend.above_ma and ma_value > 0 and last_close > ma_value
     deviation = deviation_pct(last_close, ma_value)

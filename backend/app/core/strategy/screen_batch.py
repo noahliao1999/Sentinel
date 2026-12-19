@@ -31,8 +31,9 @@ def passed_set(data: pd.DataFrame, params: StrategyParams | None = None) -> set[
         close = g["close"].astype(float)
         high = g["high"].astype(float)
 
-        # 均线用 20 日窗口，不足 20 日不通过（与 screen 的 min_periods=20 一致）
-        ma20 = close.rolling(20, min_periods=20).mean()
+        # 均线窗口由参数决定，窗口不足不通过（与 screen 的 min_periods 一致）
+        ma_window = params.trend.ma_window
+        ma20 = close.rolling(ma_window, min_periods=ma_window).mean()
         # 距高点回撤：历史累计最高价 vs 当日最高价（与 drawdown_from_high 一致）
         peak = high.cummax()
         drawdown = (peak - high) / peak.where(peak != 0) * 100

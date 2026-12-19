@@ -272,3 +272,46 @@ def test_account_stop_liquidates_and_halts():
     result = BacktestEngine(params=params).run(df, passed=passed)
     assert len(result.trades) == 1
     assert result.trades[0].exit_reason == "账户止损"
+
+
+def test_trailing_stop_locks_profit():
+    """开启移动止损后：涨上去再回落超过阈值就离场，而不是等固定止损。"""
+    rows = []
+    start = date(2025, 1, 1)
+    prices = [
+        (10.0, 10.1, 9.9, 10.0),    # 买入日
+        (12.0, 15.0, 11.8, 14.0),   # 涨到 15，持有期最高价抬到 15
+        (13.6, 13.7, 13.2, 13.4),   # 从 15 回落 > 10%（止损线上移到 13.5），触发离场
+    ]
+    for i, (o, h, l, c) in enumerate(prices):
+        rows.append({"ts_code": "X", "trade_date": date.fromordinal(start.toordinal() + i),
+                     "open": o, "high": h, "low": l, "close": c})
+    df = pd.DataFrame(rows)
+    d0 = df["trade_date"].iloc[0]
+    params = StrategyParams(risk=RiskParams(
+        stop_loss_pct=5, take_profit_pct=100, trailing_stop_pct=10,
+        max_hold_days=100, max_open_positions=1, min_days_between_entries=0,
+        cooldown_days_after_loss=0, account_stop_pct=0,
+    ))
+    result = BacktestEngine(params=params).run(df, passed={("X", d0)})
+    assert len(result.trades) == 1
+    trade = result.trades[0]
+    assert trade.exit_reason == "止损"
+    assert trade.sell_price > 13.0  # 按上移后的 13.5 成交，而不是固定止损 9.5
+
+
+def test_position_size_allows_multiple_positions():
+    """单笔仓位比例调小后，同时持有 2 只票成为可能。"""
+    df = _two_stock_frame(days=6)
+    days = sorted(df["trade_date"].unique())
+    passed = {("000001.SZ", days[0]), ("000002.SZ", days[1])}
+    params = StrategyParams(risk=RiskParams(
+        max_open_positions=2, position_size_pct=40,
+        min_days_between_entries=0, cooldown_days_after_loss=0,
+        account_stop_pct=0, max_hold_days=2, stop_loss_pct=50, take_profit_pct=100,
+    ))
+    result = BacktestEngine(params=params).run(df, passed=passed)
+    assert {t.ts_code for t in result.trades} == {"000001.SZ", "000002.SZ"}
+    # 每笔只用约 40% 资金，而不是一把梭
+    first = result.trades[0]
+    assert first.buy_price * first.shares < 0.5 * 1_000_000

@@ -15,6 +15,7 @@ class Position:
     stop_loss_price: float  # 止损价
     take_profit_price: float  # 止盈价
     hold_days: int = 0      # 已持有交易日数
+    peak_price: float = 0.0  # 持有期最高价（移动止损用）
 
 
 @dataclass

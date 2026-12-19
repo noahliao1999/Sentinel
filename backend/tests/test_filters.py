@@ -57,3 +57,26 @@ def test_no_future_function():
     r1 = screen("000001.SZ", day, truncated, params, volume_ratio=1.5, turnover_pct=8.0)
     r2 = screen("000001.SZ", day, df, params, volume_ratio=1.5, turnover_pct=8.0)
     assert [s.passed for s in r1.stages] == [s.passed for s in r2.stages]
+
+
+def test_ma_window_changes_screen_result():
+    """均线周期是有效旋钮：长周期下被压制，短周期下通过（与批量筛选一致）。"""
+    from backend.app.core.strategy.screen_batch import passed_set
+
+    rows = []
+    start = date(2025, 1, 1)
+    # 前段高位 50，中段跌到 10，最近两天反弹到 14：短期均线站上，长期均线仍在上方
+    for i in range(30):
+        p = 50.0 if i < 20 else (10.0 if i < 28 else 14.0)
+        rows.append({"ts_code": "X", "trade_date": start + timedelta(days=i),
+                     "open": p, "high": p, "low": p, "close": p})
+    df = pd.DataFrame(rows)
+    day = df["trade_date"].max()
+
+    from backend.app.core.strategy.params import TrendParams
+    fast = StrategyParams(trend=TrendParams(ma_window=5, max_deviation_pct=30))
+    slow = StrategyParams(trend=TrendParams(ma_window=20, max_deviation_pct=30))
+    assert screen("X", day, df, fast).passed is True
+    assert screen("X", day, df, slow).passed is False
+    assert ("X", day) in passed_set(df, fast)
+    assert ("X", day) not in passed_set(df, slow)
