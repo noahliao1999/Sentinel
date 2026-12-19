@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'core/app_theme.dart';
 import 'core/local_store.dart';
+import 'features/leaders/leaders_page.dart';
 import 'features/quant/quant_page.dart';
 
 /// 面向 macOS 桌面的哨兵客户端。
@@ -106,7 +107,7 @@ class _SentinelAppState extends State<SentinelApp> {
                 index: _index,
                 children: [
                   QuantPage(store: widget.store),
-                  const _SoonPage(title: '板块龙头'),
+                  LeadersPage(store: widget.store),
                   const _SoonPage(title: '打板'),
                   const _SoonPage(title: '资金管理'),
                 ],
