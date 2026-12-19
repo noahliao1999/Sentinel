@@ -7,6 +7,8 @@ class Position {
     required this.shares,
     required this.costPrice,
     required this.lastPrice,
+    this.stopPrice = 0,
+    this.targetPrice = 0,
   });
 
   final String code;
@@ -15,9 +17,16 @@ class Position {
   final double costPrice;
   final double lastPrice;
 
+  /// 计划止损价（0=未设置）；盘后提醒用它判断是否跌破。
+  final double stopPrice;
+
+  /// 计划止盈价（0=未设置）；盘后提醒用它判断是否达到。
+  final double targetPrice;
+
   double get marketValue => shares * lastPrice;
   double get costValue => shares * costPrice;
   double get floatingPnl => marketValue - costValue;
+  double get floatingPnlPct => costValue > 0 ? floatingPnl / costValue * 100 : 0;
 
   Map<String, dynamic> toJson() => {
         'code': code,
@@ -25,6 +34,8 @@ class Position {
         'shares': shares,
         'costPrice': costPrice,
         'lastPrice': lastPrice,
+        'stopPrice': stopPrice,
+        'targetPrice': targetPrice,
       };
 
   factory Position.fromJson(Map<String, dynamic> json) => Position(
@@ -33,6 +44,8 @@ class Position {
         shares: asInt(json['shares']),
         costPrice: asDouble(json['costPrice']),
         lastPrice: asDouble(json['lastPrice']),
+        stopPrice: asDouble(json['stopPrice']),
+        targetPrice: asDouble(json['targetPrice']),
       );
 }
 
@@ -128,6 +141,34 @@ class FundAccount {
   double get totalReturnPct => initialCash == 0
       ? 0
       : (totalAssets - initialCash) / initialCash * 100;
+
+  /// 已记录的卖出（平仓）笔数。
+  List<TradeRecord> get closedTrades =>
+      trades.where((t) => !t.isBuy).toList();
+
+  int get closedCount => closedTrades.length;
+
+  /// 已平仓胜率（%）：已实现盈亏 > 0 的卖出笔数占比。
+  double get winRatePct {
+    final closed = closedTrades;
+    if (closed.isEmpty) return 0;
+    final wins = closed.where((t) => t.realizedPnl > 0).length;
+    return wins / closed.length * 100;
+  }
+
+  /// 累计交易费用（买入 + 卖出）。
+  double get totalFees => trades.fold<double>(0, (sum, t) => sum + t.fee);
+
+  /// 按月汇总的已实现盈亏（YYYY-MM -> 金额），按月份倒序。
+  Map<String, double> get monthlyRealized {
+    final grouped = <String, double>{};
+    for (final t in closedTrades) {
+      final month = t.date.length >= 7 ? t.date.substring(0, 7) : '未知日期';
+      grouped[month] = (grouped[month] ?? 0) + t.realizedPnl;
+    }
+    final keys = grouped.keys.toList()..sort((a, b) => b.compareTo(a));
+    return {for (final k in keys) k: grouped[k]!};
+  }
 
   Map<String, dynamic> toJson() => {
         'initialCash': initialCash,

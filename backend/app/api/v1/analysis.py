@@ -116,3 +116,17 @@ def market_quotes(codes: str = "", day: date | None = None):
         return market.latest_quotes(wanted, day)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"读取行情失败：{exc}")
+
+
+@router.get("/market/watch")
+def market_watch(codes: str = "", day: date | None = None):
+    """自选/持仓盘后体检：收盘、MA20 偏离、20 日回撤、5 日涨幅、涨跌停状态（本地日线）。"""
+    wanted = [c.strip() for c in codes.split(",") if c.strip()]
+    if not wanted:
+        raise HTTPException(status_code=400, detail="codes 不能为空")
+    if len(wanted) > 200:
+        raise HTTPException(status_code=400, detail="一次最多查询 200 只股票")
+    try:
+        return market.watch_quotes(wanted, day)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"读取行情失败：{exc}")

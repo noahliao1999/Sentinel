@@ -38,6 +38,10 @@ class BacktestService:
                 f"最长持有{params.risk.max_hold_days}天 · "
                 f"最多持仓{params.risk.max_open_positions}只"
             )
+            on_log(
+                "提示：ST 过滤按当前名称快照识别（本地只存最新股票名称，无历史名称变更），"
+                "历史 ST 可能漏判；回测未计分红税与停牌复牌差异，结果仅供研究"
+            )
 
         # 1. 取数（经数据服务，引擎不直接读文件）
         if on_progress:

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:app/core/app_theme.dart';
 import 'package:app/core/local_store.dart';
+import 'package:app/features/funds/after_close_watch.dart';
 import 'package:app/features/funds/funds_models.dart';
 import 'package:app/features/funds/funds_store.dart';
 import 'package:app/features/funds/position_sizer.dart';
@@ -163,5 +164,103 @@ void main() {
     await tester.pump();
     expect(find.text('1,200 股'), findsOneWidget);
     expect(find.text('24.0%'), findsOneWidget);
+  });
+
+  test('持仓止损/止盈价持久化，刷新收盘价与加减仓不丢失', () async {
+    final local = await LocalStore.create();
+    final store = FundStore(local);
+    await store.load();
+    await store.addPosition(Position(
+      code: '000001.SZ',
+      name: '平安银行',
+      shares: 1000,
+      costPrice: 10,
+      lastPrice: 10,
+      stopPrice: 9.2,
+      targetPrice: 12.5,
+    ));
+    await store.updateLatestPrices({'000001.SZ': 9.1}, names: {'000001.SZ': '平安银行'});
+    expect(store.account.positions.single.stopPrice, 9.2);
+    expect(store.account.positions.single.targetPrice, 12.5);
+    expect(store.account.positions.single.lastPrice, 9.1);
+
+    // 再买一笔摊薄成本后止损止盈仍保留
+    await store.addTrade(TradeRecord(
+      id: 't2',
+      type: 'buy',
+      code: '000001.SZ',
+      name: '平安银行',
+      date: '2026-12-19',
+      price: 9,
+      shares: 1000,
+      fee: 5,
+      realizedPnl: 0,
+      note: '',
+    ));
+    expect(store.account.positions.single.stopPrice, 9.2);
+    expect(store.account.positions.single.targetPrice, 12.5);
+
+    final reloaded = FundStore(local);
+    await reloaded.load();
+    expect(reloaded.account.positions.single.stopPrice, 9.2);
+    expect(reloaded.account.positions.single.targetPrice, 12.5);
+  });
+
+  test('复盘统计：平仓笔数、胜率、费用与月度已实现盈亏', () async {
+    final store = FundStore(await LocalStore.create());
+    await store.load();
+    await store.addTrade(trade(type: 'buy', price: 10, shares: 100));
+    await store.addTrade(TradeRecord(
+      id: 's1',
+      type: 'sell',
+      code: '000001',
+      name: '测试股',
+      date: '2026-11-10',
+      price: 12,
+      shares: 100,
+      fee: 5,
+      realizedPnl: 0,
+      note: '',
+    ));
+    await store.addTrade(trade(type: 'buy', price: 10, shares: 100));
+    await store.addTrade(TradeRecord(
+      id: 's2',
+      type: 'sell',
+      code: '000001',
+      name: '测试股',
+      date: '2026-12-15',
+      price: 9,
+      shares: 100,
+      fee: 5,
+      realizedPnl: 0,
+      note: '',
+    ));
+    final a = store.account;
+    expect(a.closedCount, 2);
+    expect(a.winRatePct, 50.0);
+    expect(a.totalFees, 20.0); // 买卖各两笔，每笔 5 元
+    expect(a.monthlyRealized.keys.toList(), ['2026-12', '2026-11']);
+    expect(a.monthlyRealized['2026-11'], closeTo(195.0, 0.001));
+    expect(a.monthlyRealized['2026-12'], closeTo(-105.0, 0.001));
+  });
+
+  test('止损/止盈价机械提醒', () {
+    final p = Position(
+      code: '000001.SZ',
+      name: '测试',
+      shares: 100,
+      costPrice: 10,
+      lastPrice: 10,
+      stopPrice: 9.2,
+      targetPrice: 12.5,
+    );
+    expect(positionPriceAlerts(p, 9.1).single, contains('跌破止损价'));
+    expect(positionPriceAlerts(p, 12.6).single, contains('达到止盈价'));
+    expect(positionPriceAlerts(p, 10.5), isEmpty);
+    // 未设置止损止盈或收盘价缺失时不提醒
+    final none = Position(
+        code: '600000.SH', name: '测试', shares: 100, costPrice: 8, lastPrice: 8);
+    expect(positionPriceAlerts(none, 5.0), isEmpty);
+    expect(positionPriceAlerts(p, 0), isEmpty);
   });
 }

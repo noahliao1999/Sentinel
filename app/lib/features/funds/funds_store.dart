@@ -87,6 +87,8 @@ class FundStore {
           shares: totalShares,
           costPrice: avg,
           lastPrice: old.lastPrice,
+          stopPrice: old.stopPrice,
+          targetPrice: old.targetPrice,
         );
       }
     } else {
@@ -105,6 +107,8 @@ class FundStore {
             shares: remaining,
             costPrice: old.costPrice,
             lastPrice: old.lastPrice,
+            stopPrice: old.stopPrice,
+            targetPrice: old.targetPrice,
           );
         }
       }
@@ -130,6 +134,8 @@ class FundStore {
         shares: p.shares,
         costPrice: p.costPrice,
         lastPrice: price,
+        stopPrice: p.stopPrice,
+        targetPrice: p.targetPrice,
       );
       updated++;
     }

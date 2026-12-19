@@ -220,3 +220,50 @@ def test_latest_quotes_accepts_bare_code():
 def test_quotes_api_requires_codes():
     r = client.get("/api/v1/analysis/market/quotes")
     assert r.status_code == 400
+    r2 = client.get("/api/v1/analysis/market/watch")
+    assert r2.status_code == 400
+
+
+def test_watch_quotes_computes_ma_drawdown_and_limit_status():
+    rows = []
+    base_day = date(2025, 3, 3)
+    prev2 = None
+    for i in range(25):
+        d = date.fromordinal(base_day.toordinal() + i)
+        # 000001.SZ：24 天横盘 10 元，最后一天涨停封板到 11 元
+        close = 10.0 if i < 24 else 11.0
+        pct = 0.0 if i < 24 else 10.0
+        rows.append({"ts_code": "000001.SZ", "trade_date": str(d),
+                     "open": 10.0, "high": close, "low": 9.8,
+                     "close": close, "pct_chg": pct})
+        # 600000.SH：前 10 天 20 元，之后跌到 9.5 元横盘（跌破 MA20、20 日回撤 >50%）
+        c2 = 20.0 if i < 10 else 9.5
+        pct2 = 0.0 if prev2 is None else (c2 / prev2 - 1) * 100
+        prev2 = c2
+        rows.append({"ts_code": "600000.SH", "trade_date": str(d),
+                     "open": c2, "high": c2, "low": c2 - 0.1,
+                     "close": c2, "pct_chg": pct2})
+    df = pd.DataFrame(rows)
+
+    class FakeService:
+        def daily(self, start, end):
+            return df
+
+    with patch.object(market, "available_trading_days", return_value=["2025-03-03", "2025-03-27"]), \
+         patch.object(market, "DataService", return_value=FakeService()), \
+         patch.object(market, "_name_map", return_value={"000001.SZ": "平安银行"}):
+        out = market.watch_quotes(["000001", "600000.SH"], day=date(2025, 3, 27))
+
+    assert out["date"] == "2025-03-27"
+    a = out["items"]["000001"]
+    assert a["close"] == 11.0
+    assert a["limit_status"] == "涨停封板"
+    assert "涨停封板" in a["signals"]
+    assert a["vs_ma20_pct"] is not None and a["vs_ma20_pct"] > 0
+    b = out["items"]["600000.SH"]
+    assert b["close"] == 9.5
+    assert b["vs_ma20_pct"] is not None and b["vs_ma20_pct"] < 0
+    assert b["drawdown20_pct"] > 40
+    assert any("跌破MA20" in s for s in b["signals"])
+    assert any("回撤" in s for s in b["signals"])
+    assert "非实时" in out["note"]

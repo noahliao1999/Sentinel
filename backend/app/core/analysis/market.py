@@ -23,8 +23,12 @@ import pandas as pd
 from data.paths import data_dir
 from data.service import DataService
 
+from ..market_rules import is_limit_down as _is_limit_down
 from ..market_rules import is_limit_up as _is_limit_up
+from ..market_rules import is_sealed_limit_down as _is_sealed_limit_down
+from ..market_rules import is_sealed_limit_up as _is_sealed_limit_up
 from ..market_rules import limit_threshold as _limit_threshold
+from ..backtest.adjust import with_adjusted
 
 INDUSTRY_FILE = "industry.csv"
 
@@ -416,5 +420,128 @@ def latest_quotes(codes: list[str], day: date | None = None) -> dict:
         "date": target.isoformat(),
         "source": "local_daily",
         "note": "本地日线最新收盘价，非实时行情",
+        "items": items,
+    }
+
+
+def _resolve_codes(frame: pd.DataFrame, wanted: list[str]) -> dict[str, str]:
+    """把请求代码（裸代码或带后缀）解析到日线里的 ts_code，返回 请求->ts_code。"""
+    frame_codes = frame["ts_code"].astype(str).tolist()
+    code_set = set(frame_codes)
+    bare_map: dict[str, str] = {}
+    for c in frame_codes:
+        bare_map.setdefault(c.split(".")[0], c)
+    resolved: dict[str, str] = {}
+    for w in wanted:
+        if w in code_set:
+            resolved[w] = w
+        elif w.upper() in code_set:
+            resolved[w] = w.upper()
+        elif w in bare_map:
+            resolved[w] = bare_map[w]
+    return resolved
+
+
+def watch_quotes(codes: list[str], day: date | None = None) -> dict:
+    """自选/持仓盘后体检：收盘、涨跌、MA20 偏离、20 日回撤、5 日涨幅与涨跌停状态。
+
+    全部基于本地日线最近交易日计算（非实时）；MA20/回撤/5 日涨幅用复权价，
+    展示的收盘价与涨跌幅用当日原始值。仅陈述事实，不构成买卖建议。
+    """
+    days = available_trading_days()
+    if not days:
+        return {"date": None, "source": "local_daily",
+                "note": "本地暂无日线数据", "items": {}}
+    if day is None:
+        target = date.fromisoformat(days[-1])
+    else:
+        earlier = [d for d in days if d <= day.isoformat()]
+        if not earlier:
+            return {"date": None, "source": "local_daily",
+                    "note": "该日期之前没有本地日线", "items": {}}
+        target = date.fromisoformat(earlier[-1])
+    wanted = [c.strip() for c in (codes or []) if str(c).strip()]
+    if not wanted:
+        return {"date": target.isoformat(), "source": "local_daily",
+                "note": "需提供 codes", "items": {}}
+
+    start = date.fromordinal(target.toordinal() - 70)
+    try:
+        frame = DataService().daily(start, target)
+    except Exception:
+        frame = pd.DataFrame()
+    empty = {"date": target.isoformat(), "source": "local_daily",
+             "note": "本地日线最近收盘口径，非实时行情；MA20/回撤用复权价计算", "items": {}}
+    if frame.empty:
+        return empty
+    resolved = _resolve_codes(frame, wanted)
+    if not resolved:
+        return empty
+    names = _name_map()
+    ts_to_req: dict[str, list[str]] = {}
+    for req, ts in resolved.items():
+        ts_to_req.setdefault(ts, []).append(req)
+    sub = frame[frame["ts_code"].astype(str).isin(set(resolved.values()))].copy()
+    sub = with_adjusted(sub)
+    sub["trade_date"] = pd.to_datetime(sub["trade_date"]).dt.date
+    items: dict[str, dict] = {}
+    for ts, g in sub.groupby("ts_code", sort=False):
+        g = g.sort_values("trade_date").tail(25)
+        if g.empty:
+            continue
+        last = g.iloc[-1]
+        close = float(last["close"])
+        try:
+            pct = float(last["pct_chg"])
+        except (TypeError, ValueError):
+            pct = 0.0
+        adj_close = g["adj_close"].astype(float).to_numpy()
+        adj_high = g["adj_high"].astype(float).to_numpy()
+        ma20 = float(adj_close[-20:].mean()) if len(adj_close) >= 20 else None
+        vs_ma = ((adj_close[-1] / ma20 - 1.0) * 100.0) if ma20 else None
+        high20 = float(adj_high[-20:].max()) if len(adj_high) else 0.0
+        dd20 = ((high20 - adj_close[-1]) / high20 * 100.0) if high20 > 0 else 0.0
+        pct5 = ((adj_close[-1] / adj_close[-6] - 1.0) * 100.0
+                if len(adj_close) >= 6 else None)
+        nm = names.get(ts, "")
+        high = float(last["high"])
+        low = float(last["low"])
+        if _is_sealed_limit_up(pct, high, close, ts, nm):
+            limit_status = "涨停封板"
+        elif _is_limit_up(pct, ts, nm):
+            limit_status = "涨停触板未封"
+        elif _is_sealed_limit_down(pct, low, close, ts, nm):
+            limit_status = "跌停封死"
+        elif _is_limit_down(pct, ts, nm):
+            limit_status = "跌停未封死"
+        else:
+            limit_status = ""
+        signals: list[str] = []
+        if limit_status:
+            signals.append(limit_status)
+        if vs_ma is not None and vs_ma < 0:
+            signals.append(f"跌破MA20（{vs_ma:+.1f}%）")
+        if dd20 >= 15.0:
+            signals.append(f"距20日高点回撤{dd20:.1f}%")
+        if pct5 is not None and pct5 >= 15.0:
+            signals.append(f"5日涨幅{pct5:.1f}%")
+        if pct5 is not None and pct5 <= -10.0:
+            signals.append(f"5日跌幅{pct5:.1f}%")
+        quote = {
+            "close": round(float(close), 2),
+            "pct_chg": round(float(pct), 2),
+            "name": nm,
+            "vs_ma20_pct": round(float(vs_ma), 2) if vs_ma is not None else None,
+            "drawdown20_pct": round(float(dd20), 2),
+            "pct_5d": round(float(pct5), 2) if pct5 is not None else None,
+            "limit_status": limit_status,
+            "signals": signals,
+        }
+        for req in ts_to_req.get(ts, []):
+            items[req] = dict(quote)
+    return {
+        "date": target.isoformat(),
+        "source": "local_daily",
+        "note": "本地日线最近收盘口径，非实时行情；MA20/回撤/5日涨幅用复权价计算，仅陈述事实不构成建议",
         "items": items,
     }

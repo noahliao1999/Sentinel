@@ -6,6 +6,7 @@ import '../../core/app_theme.dart';
 import '../../core/format.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
+import 'after_close_watch.dart';
 import 'funds_models.dart';
 import 'funds_store.dart';
 import 'position_sizer.dart';
@@ -355,6 +356,8 @@ class _FundsPageState extends State<FundsPage> {
                           DataColumn(label: Text('股数')),
                           DataColumn(label: Text('成本价')),
                           DataColumn(label: Text('最新价')),
+                          DataColumn(label: Text('止损价')),
+                          DataColumn(label: Text('止盈价')),
                           DataColumn(label: Text('市值')),
                           DataColumn(label: Text('浮动盈亏')),
                           DataColumn(label: Text('操作')),
@@ -366,6 +369,10 @@ class _FundsPageState extends State<FundsPage> {
                             DataCell(Text('${p.shares}')),
                             DataCell(Text(money(p.costPrice))),
                             DataCell(Text(money(p.lastPrice))),
+                            DataCell(Text(
+                                p.stopPrice > 0 ? money(p.stopPrice) : '—')),
+                            DataCell(Text(
+                                p.targetPrice > 0 ? money(p.targetPrice) : '—')),
                             DataCell(Text(money(p.marketValue))),
                             DataCell(Text(
                               money(p.floatingPnl),
@@ -394,6 +401,11 @@ class _FundsPageState extends State<FundsPage> {
                       ),
                     ),
                   ],
+          ),
+          const SizedBox(height: 16),
+          AfterCloseWatchCard(
+            store: widget.store,
+            positions: account.positions,
           ),
           const SizedBox(height: 16),
           PositionSizerCard(capital: account.totalAssets),
@@ -446,6 +458,94 @@ class _FundsPageState extends State<FundsPage> {
                       ),
                     ),
                   ],
+          ),
+          const SizedBox(height: 16),
+          SectionCard(
+            title: '交易复盘',
+            subtitle: '按已记录的卖出（平仓）笔数统计；不含持仓浮盈浮亏，费用为流水里填写的费用合计',
+            children: [
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  SizedBox(
+                    width: 150,
+                    child: StatTile(
+                      label: '已平仓',
+                      value: '${account.closedCount} 笔',
+                    ),
+                  ),
+                  SizedBox(
+                    width: 150,
+                    child: StatTile(
+                      label: '平仓胜率',
+                      value: account.closedCount == 0
+                          ? '—'
+                          : '${account.winRatePct.toStringAsFixed(1)}%',
+                      color: account.closedCount == 0
+                          ? null
+                          : (account.winRatePct >= 50
+                              ? AppColors.up
+                              : AppColors.down),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 170,
+                    child: StatTile(
+                      label: '已实现盈亏',
+                      value: '¥ ${money(account.realizedPnl)}',
+                      color: _pnlColor(account.realizedPnl),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 150,
+                    child: StatTile(
+                      label: '累计费用',
+                      value: '¥ ${money(account.totalFees)}',
+                    ),
+                  ),
+                ],
+              ),
+              if (account.monthlyRealized.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Text('月度已实现盈亏',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: account.monthlyRealized.entries.map((e) {
+                    final color = _pnlColor(e.value);
+                    return Container(
+                      width: 136,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: color.withValues(alpha: 0.3)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(e.key,
+                              style: const TextStyle(
+                                  fontSize: 11, color: AppColors.muted)),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${e.value >= 0 ? '+' : ''}${money(e.value)}',
+                            style: AppTheme.number.copyWith(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: color),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: 24),
         ],
@@ -524,6 +624,8 @@ class _PositionFormSheetState extends State<PositionFormSheet> {
   final _shares = TextEditingController(text: '100');
   final _cost = TextEditingController(text: '0');
   final _last = TextEditingController(text: '0');
+  final _stop = TextEditingController(text: '0');
+  final _target = TextEditingController(text: '0');
 
   @override
   void initState() {
@@ -535,6 +637,8 @@ class _PositionFormSheetState extends State<PositionFormSheet> {
       _shares.text = '${p.shares}';
       _cost.text = '${p.costPrice}';
       _last.text = '${p.lastPrice}';
+      _stop.text = '${p.stopPrice}';
+      _target.text = '${p.targetPrice}';
     }
   }
 
@@ -545,6 +649,8 @@ class _PositionFormSheetState extends State<PositionFormSheet> {
     _shares.dispose();
     _cost.dispose();
     _last.dispose();
+    _stop.dispose();
+    _target.dispose();
     super.dispose();
   }
 
@@ -585,6 +691,22 @@ class _PositionFormSheetState extends State<PositionFormSheet> {
                     decoration: const InputDecoration(labelText: '最新价'),
                     keyboardType: TextInputType.number)),
           ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(
+                child: TextField(
+                    controller: _stop,
+                    decoration: const InputDecoration(
+                        labelText: '止损价（0=不设）'),
+                    keyboardType: TextInputType.number)),
+            const SizedBox(width: 12),
+            Expanded(
+                child: TextField(
+                    controller: _target,
+                    decoration: const InputDecoration(
+                        labelText: '止盈价（0=不设）'),
+                    keyboardType: TextInputType.number)),
+          ]),
         ],
       ),
       onSave: () {
@@ -599,6 +721,8 @@ class _PositionFormSheetState extends State<PositionFormSheet> {
           shares: int.tryParse(_shares.text) ?? 0,
           costPrice: double.tryParse(_cost.text) ?? 0,
           lastPrice: double.tryParse(_last.text) ?? 0,
+          stopPrice: double.tryParse(_stop.text) ?? 0,
+          targetPrice: double.tryParse(_target.text) ?? 0,
         ));
       },
     );
