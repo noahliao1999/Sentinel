@@ -1,0 +1,95 @@
+"""五阶段策略参数模型。
+
+每条参数都配一句"大白话"说明（help），界面直接用它展示，新手不用懂技术指标。
+默认值来自需求文档第一版范围表。
+"""
+
+from pydantic import BaseModel, Field
+
+
+def _help(text: str) -> dict:
+    """把大白话说明放进 json_schema_extra，供界面读取。"""
+    return {"help": text}
+
+
+class TrendParams(BaseModel):
+    """一、大方向：只看长期走好的票。"""
+
+    long_term_up: bool = Field(default=True, json_schema_extra=_help("只看长期走好的票"))
+    above_ma: bool = Field(default=True, json_schema_extra=_help("股价要在均线之上"))
+    max_deviation_pct: float = Field(
+        default=8.0, ge=0,
+        json_schema_extra=_help("涨太多不追（偏离均线不超过这个百分比）"),
+    )
+
+
+class VolumeParams(BaseModel):
+    """二、有没有人买：成交是否活跃。"""
+
+    min_volume_ratio: float = Field(
+        default=1.3, ge=0,
+        json_schema_extra=_help("太低成交太冷清（量比下限）"),
+    )
+    turnover_min_pct: float = Field(
+        default=3.0, ge=0,
+        json_schema_extra=_help("换手率下限，太低没人气"),
+    )
+    turnover_max_pct: float = Field(
+        default=15.0, ge=0,
+        json_schema_extra=_help("换手率上限，太高像出货"),
+    )
+
+
+class PositionParams(BaseModel):
+    """三、位置划不划算：当前价位是否有空间。"""
+
+    min_drawdown_pct: float = Field(
+        default=20.0, ge=0,
+        json_schema_extra=_help(
+            "从高点跌下来才有空间（距高点回撤至少这么多）。第一版用它代替需5000积分的筹码集中度"
+        ),
+    )
+    max_recent_gain_pct: float = Field(
+        default=20.0, ge=0,
+        json_schema_extra=_help("近20日涨幅不超过这个数，短期涨太多不追"),
+    )
+
+
+class PriceParams(BaseModel):
+    """四、买卖价位：压力位与支撑位的算法。"""
+
+    resistance_window: int = Field(
+        default=20, ge=2,
+        json_schema_extra=_help("压力位取近N日高点，涨到这里算突破"),
+    )
+    support_window: int = Field(
+        default=20, ge=2,
+        json_schema_extra=_help("支撑位取近N日低点，跌破这里就离场"),
+    )
+
+
+class RiskParams(BaseModel):
+    """五、风控：什么时候卖。"""
+
+    take_profit_pct: float = Field(
+        default=12.0, gt=0,
+        json_schema_extra=_help("涨到这个百分比就卖（止盈）"),
+    )
+    stop_loss_pct: float = Field(
+        default=5.0, gt=0,
+        json_schema_extra=_help("亏到这个百分比无条件走（止损）"),
+    )
+    max_hold_days: int = Field(
+        default=10, gt=0,
+        json_schema_extra=_help("最多持有天数，到期没涨就退"),
+    )
+
+
+class StrategyParams(BaseModel):
+    """完整策略参数：五阶段分组。界面按这个结构渲染参数表。"""
+
+    trend: TrendParams = Field(default_factory=TrendParams)
+    volume: VolumeParams = Field(default_factory=VolumeParams)
+    position: PositionParams = Field(default_factory=PositionParams)
+    price: PriceParams = Field(default_factory=PriceParams)
+    risk: RiskParams = Field(default_factory=RiskParams)
