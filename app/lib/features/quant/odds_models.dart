@@ -34,6 +34,10 @@ class CandidateOdds {
     required this.profitFactor,
     required this.recent,
     required this.sampleWarning,
+    this.winRateCiLowPct = 0,
+    this.winRateCiHighPct = 100,
+    this.expectancyPct = 0,
+    this.avgHoldDays = 0,
   });
 
   final String tsCode;
@@ -45,6 +49,10 @@ class CandidateOdds {
   final double? profitFactor; // null = 全胜（没有亏损样本）
   final List<OddsOutcome> recent;
   final bool sampleWarning;
+  final double winRateCiLowPct;
+  final double winRateCiHighPct;
+  final double expectancyPct;
+  final double avgHoldDays;
 
   factory CandidateOdds.fromJson(Map<String, dynamic> json) => CandidateOdds(
         tsCode: json['ts_code']?.toString() ?? '',
@@ -60,6 +68,10 @@ class CandidateOdds {
             .map((e) => OddsOutcome.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
         sampleWarning: json['sample_warning'] as bool? ?? false,
+        winRateCiLowPct: asDouble(json['win_rate_ci_low_pct']),
+        winRateCiHighPct: asDouble(json['win_rate_ci_high_pct'], 100),
+        expectancyPct: asDouble(json['expectancy_pct']),
+        avgHoldDays: asDouble(json['avg_hold_days']),
       );
 }
 
@@ -72,6 +84,9 @@ class SignalOddsReport {
     required this.minSamples,
     required this.candidateCount,
     required this.candidates,
+    this.baselineWinRatePct = 0,
+    this.baselineCount = 0,
+    this.baselineExpectancyPct = 0,
   });
 
   final String asOf;
@@ -80,6 +95,9 @@ class SignalOddsReport {
   final int minSamples;
   final int candidateCount;
   final List<CandidateOdds> candidates;
+  final double baselineWinRatePct;
+  final int baselineCount;
+  final double baselineExpectancyPct;
 
   /// 样本充足（未触发 sample_warning）的候选数量。
   int get solidCount => candidates.where((c) => !c.sampleWarning).length;
@@ -95,6 +113,9 @@ class SignalOddsReport {
             .whereType<Map>()
             .map((e) => CandidateOdds.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
+        baselineWinRatePct: asDouble(json['baseline_win_rate_pct']),
+        baselineCount: asInt(json['baseline_count']),
+        baselineExpectancyPct: asDouble(json['baseline_expectancy_pct']),
       );
 }
 

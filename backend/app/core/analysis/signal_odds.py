@@ -42,6 +42,7 @@ class Outcome:
     sell_day: date
     pnl_pct: float
     exit_reason: str
+    hold_days: int = 0   # 实际持有交易日数
 
 
 @dataclass
@@ -57,6 +58,11 @@ class CandidateOdds:
     profit_factor: float | None   # 盈亏比：平均盈利 / 平均亏损绝对值；全胜为 None
     recent: list[Outcome]
     sample_warning: bool
+    # 统计严谨性（小样本下点估计会骗人，所以给区间和基准）
+    win_rate_ci_low_pct: float = 0.0   # 胜率 95% Wilson 置信区间下界
+    win_rate_ci_high_pct: float = 100.0
+    expectancy_pct: float = 0.0        # 单笔期望收益率（%）
+    avg_hold_days: float = 0.0         # 平均持有交易日数
 
 
 @dataclass
@@ -66,6 +72,21 @@ class SignalOddsResult:
     lookback_end: date
     min_samples: int
     candidates: list[CandidateOdds]
+    # 全市场同类信号基准（用于对照：个股胜率是否只是市场 beta）
+    baseline_win_rate_pct: float = 0.0
+    baseline_count: int = 0
+    baseline_expectancy_pct: float = 0.0
+
+
+def wilson_interval(wins: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """二项比例的 Wilson 95% 置信区间（%）。小样本比正态近似更可靠。"""
+    if n <= 0:
+        return 0.0, 100.0
+    p = wins / n
+    denom = 1.0 + z * z / n
+    center = (p + z * z / (2 * n)) / denom
+    margin = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / denom
+    return max(0.0, (center - margin) * 100.0), min(100.0, (center + margin) * 100.0)
 
 
 def analyze(data: pd.DataFrame, target_day: date,
@@ -106,11 +127,13 @@ def analyze(data: pd.DataFrame, target_day: date,
             target_day, d["trade_date"].min(), d["trade_date"].max(), MIN_SAMPLES, [],
         )
 
-    # 只处理候选股；每只票预转成 numpy 数组 + 日期→位置索引，逐笔模拟时 O(1) 定位
+    # 全市场基准需要所有有历史信号的票；候选股也参与基准（同类信号一视同仁）
+    need = set(signals_by_code) | candidates
     result: list[CandidateOdds] = []
-    sub = d[d["ts_code"].isin(candidates)]
+    baseline_outcomes: list[Outcome] = []
+    sub = d[d["ts_code"].isin(need)]
     for code, g in sub.groupby("ts_code"):
-        g = g.sort_values("trade_date")
+        g = g.sort_values("trade_date", kind="mergesort")
         days = g["trade_date"].tolist()
         pos = {day: i for i, day in enumerate(days)}
         open_ = g["adj_open"].to_numpy(dtype=float)
@@ -134,8 +157,11 @@ def analyze(data: pd.DataFrame, target_day: date,
             )
             if outcome is not None:  # 数据不足以完成平仓的样本跳过
                 outcomes.append(outcome)
-        result.append(_summarize(code, outcomes))
+        baseline_outcomes.extend(outcomes)  # 基准=所有历史同类信号（含非候选股）
+        if code in candidates:
+            result.append(_summarize(code, outcomes))
 
+    baseline = _summarize("__baseline__", baseline_outcomes)
     # 排序：样本充足优先，再看胜率、样本数，避免 1 战 1 胜虚高排前面误导
     result.sort(key=lambda c: (not c.sample_warning, c.win_rate_pct, c.signal_count),
                 reverse=True)
@@ -145,6 +171,9 @@ def analyze(data: pd.DataFrame, target_day: date,
         lookback_end=d["trade_date"].max(),
         min_samples=MIN_SAMPLES,
         candidates=result,
+        baseline_win_rate_pct=baseline.win_rate_pct,
+        baseline_count=baseline.signal_count,
+        baseline_expectancy_pct=baseline.expectancy_pct,
     )
 
 
@@ -192,31 +221,31 @@ def _simulate_one(i: int, days: list, open_, high, low, close, risk,
         # 同日双触发按止损先（与引擎一致）；跳空低开按开盘价成交
         if low[j] <= stop:
             trigger = min(stop, float(open_[j])) if open_[j] > 0 else stop
-            return _finish(sig_day, days[j], trigger, shares, buy_amount, buy_fee, "止损", costs)
+            return _finish(sig_day, days[j], trigger, shares, buy_amount, buy_fee, "止损", costs, hold_days)
         # 跌破支撑位离场：支撑位 = 前 N 日最低价（不含当日，与引擎一致）
         if exit_on_support and j >= support_window:
             support = float(low[j - support_window:j].min())
             if support > 0 and low[j] <= support:
                 trigger = min(support, float(open_[j])) if open_[j] > 0 else support
                 return _finish(sig_day, days[j], trigger, shares, buy_amount, buy_fee,
-                               "支撑止损", costs)
+                               "支撑止损", costs, hold_days)
         if high[j] >= take:
-            return _finish(sig_day, days[j], take, shares, buy_amount, buy_fee, "止盈", costs)
+            return _finish(sig_day, days[j], take, shares, buy_amount, buy_fee, "止盈", costs, hold_days)
         if hold_days >= max_hold:
             return _finish(sig_day, days[j], float(close[j]), shares,
-                           buy_amount, buy_fee, "到期", costs)
+                           buy_amount, buy_fee, "到期", costs, hold_days)
         peak = max(peak, float(high[j]))
     return None  # 数据用完仍未平仓：样本不完整，排除
 
 
 def _finish(sig_day, sell_day, trigger_price, shares, buy_amount, buy_fee,
-            reason, costs: CostConfig) -> Outcome:
+            reason, costs: CostConfig, hold_days: int = 0) -> Outcome:
     sell_exec = trigger_price * (1 - costs.slippage_pct / 100.0)
     sell_amount = sell_exec * shares
     sell_fee = sell_cost(sell_amount, costs).total
     pnl = sell_amount - sell_fee - buy_amount - buy_fee
     pnl_pct = pnl / (buy_amount + buy_fee) * 100.0 if buy_amount else 0.0
-    return Outcome(sig_day, sell_day, pnl_pct, reason)
+    return Outcome(sig_day, sell_day, pnl_pct, reason, hold_days)
 
 
 def _summarize(code: str, outcomes: list[Outcome]) -> CandidateOdds:
@@ -229,6 +258,7 @@ def _summarize(code: str, outcomes: list[Outcome]) -> CandidateOdds:
     avg_win = sum(wins) / len(wins) if wins else 0.0
     avg_loss = sum(losses) / len(losses) if losses else 0.0
     profit_factor = (avg_win / abs(avg_loss)) if losses and avg_loss != 0 else None
+    ci_low, ci_high = wilson_interval(len(wins), n)
     return CandidateOdds(
         ts_code=code,
         signal_count=n,
@@ -239,4 +269,8 @@ def _summarize(code: str, outcomes: list[Outcome]) -> CandidateOdds:
         profit_factor=profit_factor,
         recent=sorted(outcomes, key=lambda o: o.signal_day)[-RECENT_N:],
         sample_warning=n < MIN_SAMPLES,
+        win_rate_ci_low_pct=ci_low,
+        win_rate_ci_high_pct=ci_high,
+        expectancy_pct=sum(o.pnl_pct for o in outcomes) / n,
+        avg_hold_days=sum(o.hold_days for o in outcomes) / n,
     )

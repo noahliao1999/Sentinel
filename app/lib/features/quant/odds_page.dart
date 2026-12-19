@@ -218,6 +218,14 @@ class _OddsPageState extends State<OddsPage> {
         ),
         StatTile(label: '样本门槛', value: '≥ ${report.minSamples} 次'),
         StatTile(
+          label: '全市场同类基准',
+          value: report.baselineCount == 0
+              ? '—'
+              : '${report.baselineWinRatePct.toStringAsFixed(1)}% · '
+                  '期望 ${report.baselineExpectancyPct >= 0 ? '+' : ''}'
+                  '${report.baselineExpectancyPct.toStringAsFixed(1)}%',
+        ),
+        StatTile(
           label: '回溯区间',
           value: '${report.lookbackStart} ~ ${report.lookbackEnd}',
         ),
@@ -307,8 +315,14 @@ class _OddsPageState extends State<OddsPage> {
             runSpacing: 8,
             children: [
               _stat('历史出手', '${c.signalCount} 次'),
+              _stat(
+                '胜率95%区间',
+                '${c.winRateCiLowPct.toStringAsFixed(1)}% ~ '
+                    '${c.winRateCiHighPct.toStringAsFixed(1)}%',
+              ),
               _stat('盈亏比', pf),
-              _stat('平均每次', signedPct(c.avgReturnPct), color: avgColor),
+              _stat('单笔期望', signedPct(c.expectancyPct), color: avgColor),
+              _stat('平均持有', '${c.avgHoldDays.toStringAsFixed(1)} 天'),
               _stat(
                 '均赚 / 均亏',
                 '+${c.avgWinPct.toStringAsFixed(1)}% / ${c.avgLossPct.toStringAsFixed(1)}%',

@@ -63,6 +63,10 @@ class SignalOddsService:
                     pnl_pct=round(o.pnl_pct, 2), exit_reason=o.exit_reason,
                 ) for o in c.recent],
                 sample_warning=c.sample_warning,
+                win_rate_ci_low_pct=round(c.win_rate_ci_low_pct, 1),
+                win_rate_ci_high_pct=round(c.win_rate_ci_high_pct, 1),
+                expectancy_pct=round(c.expectancy_pct, 2),
+                avg_hold_days=round(c.avg_hold_days, 1),
             ))
 
         return SignalOddsReport(
@@ -72,4 +76,7 @@ class SignalOddsService:
             min_samples=result.min_samples,
             candidate_count=len(candidates),
             candidates=candidates,
+            baseline_win_rate_pct=round(result.baseline_win_rate_pct, 1),
+            baseline_count=result.baseline_count,
+            baseline_expectancy_pct=round(result.baseline_expectancy_pct, 2),
         )
