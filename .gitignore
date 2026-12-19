@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Sentinel 项目约定
+output/
+.cache/
+*.parquet
+*.pkl
+.workbuddy/
