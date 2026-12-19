@@ -236,6 +236,13 @@ class SectorLeader {
     required this.leaderName,
     required this.leaderPctChg,
     required this.leaderClose,
+    this.limitUpCount = 0,
+    this.sealedCount = 0,
+    this.boardsMax = 0,
+    this.pct5d,
+    this.hotDays5d = 0,
+    this.leaderBoards = 0,
+    this.up = 0,
   });
 
   final String industry;
@@ -245,6 +252,13 @@ class SectorLeader {
   final String leaderName;
   final double leaderPctChg;
   final double leaderClose;
+  final int limitUpCount;
+  final int sealedCount;
+  final int boardsMax;
+  final double? pct5d;
+  final int hotDays5d;
+  final int leaderBoards;
+  final int up;
 
   factory SectorLeader.fromJson(Map<String, dynamic> json) {
     final leader = Map<String, dynamic>.from(json['leader'] as Map? ?? {});
@@ -256,6 +270,13 @@ class SectorLeader {
       leaderName: leader['name']?.toString() ?? '',
       leaderPctChg: (leader['pct_chg'] as num?)?.toDouble() ?? 0,
       leaderClose: (leader['close'] as num?)?.toDouble() ?? 0,
+      limitUpCount: asInt(json['limit_up_count']),
+      sealedCount: asInt(json['sealed_count']),
+      boardsMax: asInt(json['boards_max']),
+      pct5d: json['pct_5d'] == null ? null : asDouble(json['pct_5d']),
+      hotDays5d: asInt(json['hot_days_5d']),
+      leaderBoards: asInt(leader['boards']),
+      up: asInt(json['up']),
     );
   }
 }

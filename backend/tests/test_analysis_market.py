@@ -109,3 +109,78 @@ def test_api_defaults_to_latest_day():
         r2 = client.get("/api/v1/analysis/market/leaders")
     assert r1.status_code == 200 and r1.json()["date"] == "2026-12-18"
     assert r2.status_code == 200 and r2.json()["date"] == "2026-12-18"
+
+
+def test_leaders_list_includes_sector_strength_fields():
+    """龙头榜附板块涨停家数/连板高度/5日强度/龙头连板，全部真实日线衍生。"""
+    day = date(2025, 3, 3)
+    prev = date(2025, 2, 28)
+    today = frame_for(day, [
+        {"ts_code": "000001.SZ", "pct_chg": 10.0, "close": 10.0, "high": 10.0},  # 封板（龙头）
+        {"ts_code": "000002.SZ", "pct_chg": 10.0, "close": 10.0, "high": 10.0},  # 封板
+        {"ts_code": "000003.SZ", "pct_chg": 10.0, "close": 10.0, "high": 10.2},  # 触板未封
+        {"ts_code": "600001.SH", "pct_chg": 2.0, "close": 9.5},
+        {"ts_code": "600002.SH", "pct_chg": 1.0, "close": 9.5},
+        {"ts_code": "600003.SH", "pct_chg": 0.5, "close": 9.5},
+    ])
+    history = frame_for(prev, [
+        {"ts_code": "000001.SZ", "pct_chg": 10.0, "close": 9.0, "high": 9.0},
+    ])
+    industries = {
+        "000001.SZ": "银行", "000002.SZ": "银行", "000003.SZ": "银行",
+        "600001.SH": "医药", "600002.SH": "医药", "600003.SH": "医药",
+    }
+    # 5 个交易日前（2/24）作为 5 日涨幅基准；当天银行也领涨
+    base = frame_for(date(2025, 2, 24), [
+        {"ts_code": "000001.SZ", "close": 8.0, "pct_chg": 3.0},
+        {"ts_code": "000002.SZ", "close": 8.0, "pct_chg": 2.0},
+        {"ts_code": "000003.SZ", "close": 8.0, "pct_chg": 1.0},
+        {"ts_code": "600001.SH", "close": 10.0, "pct_chg": -1.0},
+        {"ts_code": "600002.SH", "close": 10.0, "pct_chg": -2.0},
+        {"ts_code": "600003.SH", "close": 10.0, "pct_chg": -3.0},
+    ])
+    frames = {day: today, prev: history, date(2025, 2, 24): base}
+    for d in [date(2025, 2, 25), date(2025, 2, 26), date(2025, 2, 27)]:
+        frames[d] = frame_for(d, [
+            {"ts_code": "000001.SZ", "pct_chg": 3.0},
+            {"ts_code": "000002.SZ", "pct_chg": 2.0},
+            {"ts_code": "000003.SZ", "pct_chg": 1.0},
+            {"ts_code": "600001.SH", "pct_chg": -1.0},
+            {"ts_code": "600002.SH", "pct_chg": -2.0},
+            {"ts_code": "600003.SH", "pct_chg": -3.0},
+        ])
+
+    with patch.object(market, "_day_frame", side_effect=lambda d: frames.get(d, pd.DataFrame())), \
+         patch.object(market, "_trading_days_around", return_value=[day, prev, date(2025, 2, 27), date(2025, 2, 26), date(2025, 2, 25), date(2025, 2, 24), date(2025, 2, 21)]), \
+         patch.object(market, "_load_industry", return_value=industries), \
+         patch.object(market, "_name_map", return_value={}):
+        result = market.leaders_list(day)
+
+    bank = next(s for s in result["sectors"] if s["industry"] == "银行")
+    assert bank["limit_up_count"] == 3   # 两只封板 + 一只触板未封
+    assert bank["sealed_count"] == 2
+    assert bank["boards_max"] == 2       # 000001 昨日也封板（二连板）
+    assert bank["leader"]["ts_code"] == "000001.SZ"
+    assert bank["leader"]["boards"] == 2
+    # 5 日涨幅：银行 8→10 = +25%；医药 10→~1.17 = 跌
+    assert bank["pct_5d"] == 25.0
+    assert next(s for s in result["sectors"] if s["industry"] == "医药")["pct_5d"] < 0
+    assert bank["hot_days_5d"] == 4      # 近5个交易日里有4天银行排前5（2/24~2/27）
+    assert "连板" in result["note"]
+
+
+def test_limitup_list_reports_broken_and_max_board():
+    day = date(2025, 3, 3)
+    today = frame_for(day, [
+        {"ts_code": "000001.SZ", "pct_chg": 10.0, "close": 10.0, "high": 10.0},
+        {"ts_code": "000002.SZ", "pct_chg": 10.01, "close": 10.0, "high": 10.2},  # 炸板
+    ])
+    with patch.object(market, "_day_frame", return_value=today), \
+         patch.object(market, "_trading_days_around", return_value=[day]), \
+         patch.object(market, "_load_industry", return_value={}), \
+         patch.object(market, "_name_map", return_value={}):
+        result = market.limitup_list(day)
+    assert result["count"] == 1
+    assert result["limit_up_total"] == 2
+    assert result["broken_count"] == 1 and result["broken_rate"] == 50.0
+    assert result["max_board"] == 1

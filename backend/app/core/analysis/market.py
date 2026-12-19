@@ -175,6 +175,31 @@ def _sealed_codes_cached(day_iso: str) -> frozenset[str]:
     return frozenset(_sealed_limit_codes(frame, _name_map()))
 
 
+def _streak_maps(day: date, sealed_codes) -> tuple[dict[str, int], dict[str, str]]:
+    """对当日封板股往前数连续封板交易日，返回 (连板数, 首板日) 两个映射。"""
+    days = [d for d in _trading_days_around(day, lookback=45) if d < day]
+    board_map: dict[str, int] = {}
+    first_day_map: dict[str, str] = {}
+    if len(sealed_codes) and days:
+        codes = set(sealed_codes)
+        # 历史日的封板集合按日期缓存，重复请求直接命中
+        history: dict[date, frozenset[str]] = {
+            d: _sealed_codes_cached(d.isoformat()) for d in days
+        }
+        for code in codes:
+            streak = 1  # 当日已涨停
+            first = day
+            for d in days:  # 从近到远
+                if code in history.get(d, set()):
+                    streak += 1
+                    first = d
+                else:
+                    break
+            board_map[code] = streak
+            first_day_map[code] = first.isoformat()
+    return board_map, first_day_map
+
+
 def limitup_list(day: date, limit: int = 60) -> dict:
     """某日涨停/连板列表。
 
@@ -203,26 +228,7 @@ def limitup_list(day: date, limit: int = 60) -> dict:
     up = df[df["limit_hit"] & df["sealed"]].copy()
 
     # 连板数：对每个涨停股，往前数连续涨停的交易日
-    days = [d for d in _trading_days_around(day, lookback=45) if d < day]
-    board_map: dict[str, int] = {}
-    first_day_map: dict[str, str] = {}
-    if len(up) and days:
-        codes = set(up["ts_code"])
-        # 历史日的封板集合按日期缓存，重复请求直接命中
-        history: dict[date, frozenset[str]] = {
-            d: _sealed_codes_cached(d.isoformat()) for d in days
-        }
-        for code in codes:
-            streak = 1  # 当日已涨停
-            first = day
-            for d in days:  # 从近到远
-                if code in history.get(d, set()):
-                    streak += 1
-                    first = d
-                else:
-                    break
-            board_map[code] = streak
-            first_day_map[code] = first.isoformat()
+    board_map, first_day_map = _streak_maps(day, up["ts_code"].tolist())
 
     up["boards"] = up["ts_code"].map(board_map).fillna(1).astype(int)
     up["first_limit_day"] = up["ts_code"].map(first_day_map).fillna(day.isoformat())
@@ -242,17 +248,24 @@ def limitup_list(day: date, limit: int = 60) -> dict:
             "first_limit_day": row.first_limit_day,
         })
 
+    max_board = int(up["boards"].max()) if len(up) else 0
+    hit_total = int(len(df[df["limit_hit"]]))
+    broken = max(0, hit_total - int(len(up)))
     return {
         "date": day.isoformat(),
         "count": int(len(up)),
+        "limit_up_total": hit_total,
+        "broken_count": broken,
+        "broken_rate": round(broken / hit_total * 100.0, 1) if hit_total else 0.0,
+        "max_board": max_board,
         "source": "local_daily",
-        "note": "基于本地真实日线计算；无逐笔数据，封单额以成交额代替；非实时行情",
+        "note": "基于本地真实日线计算；封板=涨幅达阈值且收盘=最高；炸板=触及涨停未封住；无逐笔数据，封单额以成交额代替；非实时行情",
         "items": items,
     }
 
 
 def leaders_list(day: date, limit: int = 40) -> dict:
-    """某日板块龙头：按行业聚合，取行业内涨幅居前个股。"""
+    """某日板块龙头：按行业聚合，附板块涨停/连板/5日强度与龙头。"""
     df = _day_frame(day)
     if df.empty:
         return {"date": day.isoformat(), "sectors": [], "source": "local_daily",
@@ -265,21 +278,75 @@ def leaders_list(day: date, limit: int = 40) -> dict:
     df["name"] = df["ts_code"].map(names).fillna("")
     df = df[df["industry"] != ""]  # 没有行业分类的股票不参与板块聚合
 
+    # 当日封板/涨停股票集合（用于板块涨停家数、连板高度与龙头连板）
+    sealed_codes: set[str] = set()
+    hit_codes: set[str] = set()
+    for row in df.itertuples():
+        nm = names.get(row.ts_code, "")
+        if _is_limit_up(row.pct_chg, row.ts_code, nm):
+            hit_codes.add(row.ts_code)
+            if abs(float(row.close) - float(row.high)) < 0.005:
+                sealed_codes.add(row.ts_code)
+    board_map, _ = _streak_maps(day, sealed_codes)
+
+    # 近 5 个交易日行业强度：每天行业均涨幅排前 5 的次数（衡量持续热度）
+    hot_counter: dict[str, int] = {}
+    recent_days = sorted([d for d in _trading_days_around(day, lookback=30) if d <= day])[-5:]
+    for d in recent_days:
+        f = _day_frame(d)
+        if f.empty or "pct_chg" not in f.columns:
+            continue
+        ind = f["ts_code"].map(industries).fillna("")
+        tmp = pd.DataFrame({"industry": ind.values, "pct_chg": pd.to_numeric(f["pct_chg"], errors="coerce").values})
+        tmp = tmp.dropna()
+        if tmp.empty:
+            continue
+        grp = tmp.groupby("industry")["pct_chg"].agg(["mean", "count"])
+        grp = grp[grp["count"] >= 3]
+        for name_ind in grp["mean"].nlargest(5).index:
+            hot_counter[name_ind] = hot_counter.get(name_ind, 0) + 1
+
+    # 板块 5 日涨幅：相对 5 个交易日前的收盘（用本地日线，等权）
+    base_map: dict[str, float] = {}
+    days_before = sorted([d for d in _trading_days_around(day, lookback=30) if d < day])
+    if len(days_before) >= 5:
+        base_day = days_before[-5]
+        bf = _day_frame(base_day)
+        if not bf.empty and "close" in bf.columns:
+            base_map = dict(zip(bf["ts_code"], pd.to_numeric(bf["close"], errors="coerce")))
+
     sectors = []
     for industry, group in df.groupby("industry"):
         if len(group) < 3:  # 样本太少的行业跳过
             continue
         top = group.nlargest(1, "pct_chg").iloc[0]
+        codes = group["ts_code"].tolist()
+        sealed_n = sum(1 for c in codes if c in sealed_codes)
+        hit_n = sum(1 for c in codes if c in hit_codes)
+        boards_max = max((board_map.get(c, 0) for c in codes), default=0)
+        pct5_vals = []
+        for c, close in zip(codes, pd.to_numeric(group["close"], errors="coerce")):
+            base = base_map.get(c)
+            if base and base > 0 and close == close and close > 0:
+                pct5_vals.append((float(close) / float(base) - 1.0) * 100.0)
+        pct5 = round(sum(pct5_vals) / len(pct5_vals), 2) if pct5_vals else None
         sectors.append({
             "industry": industry,
             "avg_pct_chg": round(float(group["pct_chg"].mean()), 2),
             "count": int(len(group)),
+            "up": int((pd.to_numeric(group["pct_chg"], errors="coerce") > 0).sum()),
+            "limit_up_count": int(hit_n),
+            "sealed_count": int(sealed_n),
+            "boards_max": int(boards_max),
+            "pct_5d": pct5,
+            "hot_days_5d": int(hot_counter.get(industry, 0)),
             "leader": {
                 "ts_code": top["ts_code"],
                 "name": top["name"],
                 "pct_chg": round(float(top["pct_chg"]), 2),
                 "close": round(float(top["close"]), 2),
                 "amount": round(float(top["amount"]) / 1000, 2),
+                "boards": int(board_map.get(top["ts_code"], 0)),
             },
         })
     sectors.sort(key=lambda s: s["avg_pct_chg"], reverse=True)
@@ -288,6 +355,6 @@ def leaders_list(day: date, limit: int = 40) -> dict:
         "date": day.isoformat(),
         "count": len(sectors),
         "source": "local_daily",
-        "note": "基于本地真实日线与 Tushare 行业分类计算；行业均涨幅为近似；非实时行情",
+        "note": "基于本地真实日线与 Tushare 行业分类计算；龙头=行业内当日涨幅第一（附连板数/板块涨停家数/5日强度）；行业均涨幅为近似；非实时行情",
         "sectors": sectors[:limit],
     }
