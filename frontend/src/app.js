@@ -1,0 +1,227 @@
+/* Sentinel H5 主逻辑：六步一条直线走完。 */
+
+import { api } from './api.js';
+import { renderReport } from './result.js';
+
+const TOKEN_KEY = 'sentinel_token';
+let paramsTree = null;   // 从后端取回的参数结构
+let reportCache = null;
+
+const steps = [
+  { key: 'token', name: '1. 填 Token' },
+  { key: 'pull', name: '2. 拉数据' },
+  { key: 'strategy', name: '3. 定策略' },
+  { key: 'backtest', name: '4. 跑回测' },
+  { key: 'result', name: '5. 看结果' },
+];
+
+function el(id) { return document.getElementById(id); }
+
+function layout() {
+  const tabs = steps.map((s, i) =>
+    `<div class="step-tab ${i === 0 ? 'active' : ''}" data-step="${s.key}" id="tab-${s.key}">${s.name}</div>`
+  ).join('');
+  const panels = steps.map((s, i) =>
+    `<div class="card panel ${i === 0 ? 'active' : ''}" id="panel-${s.key}"></div>`
+  ).join('');
+  el('app').innerHTML = `
+    <div class="container">
+      <header><h1>Sentinel 哨兵</h1><p>长期趋势股研究工具 · 用历史数据验证你的策略能不能赚钱</p></header>
+      <div class="steps">${tabs}</div>
+      ${panels}
+    </div>`;
+  steps.forEach(s => el(`tab-${s.key}`).onclick = () => goto(s.key));
+}
+
+function goto(key) {
+  steps.forEach(s => {
+    el(`tab-${s.key}`).classList.toggle('active', s.key === key);
+    el(`panel-${s.key}`).classList.toggle('active', s.key === key);
+  });
+}
+
+function showError(panel, msg) {
+  panel.innerHTML = `<p class="error">出错了：${msg}</p>`;
+}
+
+/* 步骤1：Token */
+async function renderToken() {
+  const panel = el('panel-token');
+  const saved = localStorage.getItem(TOKEN_KEY) || '';
+  panel.innerHTML = `
+    <h2>第一步：填 Tushare Token</h2>
+    <p class="hint">只需填一次，之后都保存在这台电脑的浏览器里。Token 不会上传到别人的服务器。</p>
+    <label>Tushare Token</label>
+    <input type="password" id="token-input" value="${saved}" placeholder="粘贴你的 Tushare Token">
+    <div><button id="save-token">保存并下一步</button></div>
+    <p class="note">没有 Token？到 tushare.pro 注册后，在个人主页获取。</p>`;
+  el('save-token').onclick = () => {
+    const value = el('token-input').value.trim();
+    if (!value) { alert('请先填写 Token'); return; }
+    localStorage.setItem(TOKEN_KEY, value);
+    el('tab-token').classList.add('done');
+    renderPull();
+    goto('pull');
+  };
+}
+
+/* 步骤2：选年限拉数据 */
+async function renderPull() {
+  const panel = el('panel-pull');
+  let status = { available_years: [] };
+  try { status = await api.dataStatus(); } catch (e) { /* 首次可能为空 */ }
+  panel.innerHTML = `
+    <h2>第二步：拉取历史数据</h2>
+    <p class="hint">选一个时间范围，把这段时间的全市场日线拉下来。数据存在你自己的电脑上，不进项目。</p>
+    <label>选择时间范围</label>
+    <select id="years">
+      <option value="1">最近 1 年</option>
+      <option value="3">最近 3 年</option>
+      <option value="5" selected>最近 5 年</option>
+      <option value="10">最近 10 年</option>
+    </select>
+    <div><button id="start-pull">开始拉取</button></div>
+    <div class="progress-bar"><div class="progress-fill" id="pull-fill"></div></div>
+    <div class="status-line" id="pull-status">
+      ${status.available_years.length ? '已有数据年份：' + status.available_years.join('、') : '还没有数据，先拉一次吧'}
+    </div>`;
+  el('start-pull').onclick = async () => {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) { alert('请先填 Token'); return; }
+    const btn = el('start-pull');
+    btn.disabled = true;
+    try {
+      const task = await api.startPull({ token, years: Number(el('years').value) });
+      pollPull(task.task_id, btn);
+    } catch (e) {
+      showError(panel, e.message);
+      btn.disabled = false;
+    }
+  };
+}
+
+function pollPull(taskId, btn) {
+  const tick = async () => {
+    try {
+      const s = await api.pullStatus(taskId);
+      const pct = s.total ? Math.round(s.done / s.total * 100) : 0;
+      el('pull-fill').style.width = pct + '%';
+      el('pull-status').textContent = `${s.message}（${pct}%）`;
+      if (s.status === 'done') {
+        el('tab-pull').classList.add('done');
+        btn.disabled = false;
+        renderStrategy();
+        goto('strategy');
+        return;
+      }
+      if (s.status === 'error') {
+        showError(el('panel-pull'), s.error || s.message);
+        btn.disabled = false;
+        return;
+      }
+    } catch (e) {
+      showError(el('panel-pull'), e.message);
+      btn.disabled = false;
+      return;
+    }
+    setTimeout(tick, 1000);
+  };
+  tick();
+}
+
+/* 步骤3：五阶段参数表 */
+async function renderStrategy() {
+  const panel = el('panel-strategy');
+  panel.innerHTML = '<p class="loading">正在加载参数表…</p>';
+  try {
+    const data = await api.strategyParams();
+    paramsTree = {};
+    const html = data.groups.map(group => {
+      paramsTree[group.key] = {};
+      const fields = group.fields.map(f => {
+        paramsTree[group.key][f.key] = f.value;
+        let input;
+        if (f.type === 'bool') {
+          input = `<input type="checkbox" data-group="${group.key}" data-key="${f.key}" ${f.value ? 'checked' : ''}>`;
+        } else {
+          const step = f.type === 'int' ? '1' : '0.1';
+          input = `<input type="number" step="${step}" value="${f.value}" data-group="${group.key}" data-key="${f.key}">`;
+        }
+        return `<div class="param"><div class="param-label">${f.label}<small>${f.type === 'bool' ? '开/关' : '改数字'}</small></div>${input}</div>`;
+      }).join('');
+      return `<div class="stage"><h3>${group.name}</h3>${fields}</div>`;
+    }).join('');
+    panel.innerHTML = `
+      <h2>第三步：定策略</h2>
+      <p class="hint">已经帮你填好了推荐值。每项都用大白话说明，你只看得懂就行，改数字也可以。</p>
+      ${html}
+      <div><button id="save-strategy">保存设置，下一步</button></div>`;
+    panel.querySelectorAll('input').forEach(input => {
+      input.onchange = () => {
+        const { group, key } = input.dataset;
+        paramsTree[group][key] = input.type === 'checkbox' ? input.checked : Number(input.value);
+      };
+    });
+    el('save-strategy').onclick = () => {
+      el('tab-strategy').classList.add('done');
+      renderBacktest();
+      goto('backtest');
+    };
+  } catch (e) {
+    showError(panel, e.message);
+  }
+}
+
+/* 步骤4：跑回测 */
+function renderBacktest() {
+  const panel = el('panel-backtest');
+  panel.innerHTML = `
+    <h2>第四步：跑回测</h2>
+    <p class="hint">选一段时间，用刚才的策略在这段历史上模拟买卖，看看能赚多少。</p>
+    <div class="row">
+      <div><label>开始日期</label><input type="text" id="bt-start" value="2025-01-01" placeholder="YYYY-MM-DD"></div>
+      <div><label>结束日期</label><input type="text" id="bt-end" value="2025-12-31" placeholder="YYYY-MM-DD"></div>
+    </div>
+    <div><button id="run-bt">开始回测</button></div>
+    <div id="bt-status" class="status-line"></div>`;
+  el('run-bt').onclick = async () => {
+    const btn = el('run-bt');
+    btn.disabled = true;
+    el('bt-status').textContent = '正在回测，请稍候…';
+    try {
+      reportCache = await api.runBacktest({
+        start: el('bt-start').value.trim(),
+        end: el('bt-end').value.trim(),
+        params: paramsTree,
+      });
+      el('tab-backtest').classList.add('done');
+      renderResult();
+      goto('result');
+    } catch (e) {
+      el('bt-status').innerHTML = `<span class="error">回测失败：${e.message}</span>`;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+/* 步骤5：看结果 */
+function renderResult() {
+  const panel = el('panel-result');
+  if (!reportCache) {
+    panel.innerHTML = '<p class="loading">还没有回测结果，先去上一步跑一次。</p>';
+    return;
+  }
+  panel.innerHTML = `<h2>第五步：回测结果</h2>
+    <p class="hint">这是历史模拟结果，不代表未来收益，也不构成投资建议。</p>
+    ${renderReport(reportCache)}`;
+  el('tab-result').classList.add('done');
+}
+
+/* 启动 */
+layout();
+renderToken();
+renderPull();
+renderStrategy();
+renderBacktest();
+renderResult();
