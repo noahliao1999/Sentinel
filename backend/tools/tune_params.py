@@ -118,54 +118,70 @@ def main():
     for i, r in enumerate(train_results[:8], 1):
         print(f"{i:2d}. {r['label']:<44} {fmt(r)} score={r['score']:.2f}", flush=True)
 
-    # 2. 取训练期前 3 名做样本外验证（不重新在验证集上挑参数）
-    finalists = train_results[:3]
-    valid_results = []
-    for r in finalists:
-        sel = r["sel"]
-        p = periods["valid"]
-        if sel[0] not in p["passed"]:
-            p["passed"][sel[0]] = passed_set(p["frame"], make_params(sel, r["risk"]))
-        v = evaluate(p["frame"], make_params(sel, r["risk"]), p["passed"][sel[0]])
-        v.update(label=r["label"], train=r, sel=sel, risk=r["risk"])
-        v["score"] = score(v)
-        valid_results.append(v)
+    # 2. 所有组合都在样本外(2025)和最新期(2026)评估，检验是否只是过拟合。
+    for period_name in ("valid", "test"):
+        p = periods[period_name]
+        for sel in SELECTIONS:
+            t = time.time()
+            p["passed"][sel[0]] = passed_set(p["frame"], make_params(sel, RISKS[0]))
+            print(f"  [{period_name}] 选股信号「{sel[0]}」计算完成 ({time.time()-t:.1f}s)",
+                  flush=True)
+        for r in train_results:
+            e = evaluate(p["frame"], make_params(r["sel"], r["risk"]),
+                         p["passed"][r["sel"][0]])
+            r[period_name] = e
 
-    valid_results.sort(key=lambda r: r["score"], reverse=True)
-    print("\n=== 样本外验证（2025，未参与调参）===", flush=True)
-    for i, r in enumerate(valid_results, 1):
-        print(f"{i}. {r['label']:<44} {fmt(r)} "
-              f"(训练期 {fmt(r['train'])})", flush=True)
+    for r in train_results:
+        rows = [
+            {"ret": r["ret"], "trades": r["trades"]},
+            r["valid"], r["test"],
+        ]
+        r["min_ret"] = min(x["ret"] for x in rows)
+        r["all_positive"] = all(x["ret"] > 0 and x["trades"] >= MIN_TRADES for x in rows)
 
-    # 3. 最新区间检验（2026，完全独立）
-    best = valid_results[0]
-    sel = best["sel"]
-    p = periods["test"]
-    p["passed"][sel[0]] = passed_set(p["frame"], make_params(sel, best["risk"]))
-    test_row = evaluate(p["frame"], make_params(sel, best["risk"]), p["passed"][sel[0]])
-    print(f"\n=== 最新区间检验（2026-01-01 ~ 2026-12-18）===", flush=True)
-    print(f"最佳参数：{best['label']}")
-    print(f"训练期：{fmt(best['train'])}")
-    print(f"样本外：{fmt(best)}")
-    print(f"最新期：{fmt(test_row)}")
+    ranked = sorted(train_results, key=lambda r: r["min_ret"], reverse=True)
+    print("\n=== 三段稳健性前 10（按最差一段收益排序）===", flush=True)
+    for i, r in enumerate(ranked[:10], 1):
+        print(f"{i:2d}. {r['label']:<44}")
+        print(f"    2023-24 {fmt(r)}")
+        print(f"    2025    {fmt(r['valid'])}")
+        print(f"    2026    {fmt(r['test'])}  ← 最差 {r['min_ret']:+.2f}%", flush=True)
 
-    robust = (best["ret"] > 0 and test_row["ret"] > 0 and
-              best["trades"] >= MIN_TRADES and test_row["trades"] >= MIN_TRADES)
-    print(f"\n结论：{'三段一致为正，参数具稳健性' if robust else '未能通过样本外/最新期检验，不应采用该参数'}",
+    winners = [r for r in ranked if r["all_positive"]]
+    print(f"\n三段全部为正且交易数足够的参数组合：{len(winners)} / {len(train_results)}",
           flush=True)
 
-    # 4. 保存完整结果，便于复查（output/ 已被 gitignore）
+    if winners:
+        best = winners[0]
+        print(f"\n最稳健参数：{best['label']}")
+        print(f"训练期：{fmt(best)}")
+        print(f"样本外：{fmt(best['valid'])}")
+        print(f"最新期：{fmt(best['test'])}")
+        print("结论：三段一致为正，但仍只是历史统计，不能保证未来。", flush=True)
+    else:
+        best = ranked[0]
+        print(f"\n表现最好的组合：{best['label']}")
+        print(f"训练期：{fmt(best)}")
+        print(f"样本外：{fmt(best['valid'])}")
+        print(f"最新期：{fmt(best['test'])}")
+        print("结论：没有任何参数能三段同时为正 —— 这是策略本身失效的信号，"
+              "不应靠继续调数字硬凑收益。", flush=True)
+
+    # 3. 保存完整结果，便于复查（output/ 已被 gitignore）
     OUT_DIR.mkdir(exist_ok=True)
     out = OUT_DIR / f"tune_{date.today():%Y%m%d}.csv"
     with out.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["阶段", "参数", "总收益率%", "胜率%", "最大回撤%", "交易笔数", "score"])
-        for r in train_results:
-            writer.writerow(["train", r["label"], r["ret"], r["win"], r["mdd"], r["trades"], r["score"]])
-        for r in valid_results:
-            writer.writerow(["valid", r["label"], r["ret"], r["win"], r["mdd"], r["trades"], r["score"]])
-        writer.writerow(["test", best["label"], test_row["ret"], test_row["win"],
-                         test_row["mdd"], test_row["trades"], score(test_row)])
+        writer.writerow(["参数", "训练收益%", "训练胜率%", "训练回撤%", "训练笔数",
+                         "验证收益%", "验证胜率%", "验证回撤%", "验证笔数",
+                         "最新收益%", "最新胜率%", "最新回撤%", "最新笔数", "最差收益%", "三段全正"])
+        for r in ranked:
+            writer.writerow([
+                r["label"], r["ret"], r["win"], r["mdd"], r["trades"],
+                r["valid"]["ret"], r["valid"]["win"], r["valid"]["mdd"], r["valid"]["trades"],
+                r["test"]["ret"], r["test"]["win"], r["test"]["mdd"], r["test"]["trades"],
+                r["min_ret"], r["all_positive"],
+            ])
     print(f"完整结果已保存：{out}（耗时 {time.time()-started:.0f}s）", flush=True)
 
 
