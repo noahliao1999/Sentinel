@@ -375,17 +375,43 @@ def latest_quotes(codes: list[str], day: date | None = None) -> dict:
         return {"date": target.isoformat(), "source": "local_daily",
                 "note": "本地日线最新收盘价，非实时行情", "items": {}}
     names = _name_map()
-    sub = frame[frame["ts_code"].astype(str).isin(wanted)]
+    frame_codes = frame["ts_code"].astype(str).tolist()
+    code_set = set(frame_codes)
+    bare_map: dict[str, str] = {}
+    for c in frame_codes:
+        bare_map.setdefault(c.split(".")[0], c)
+    # 兼容用户填裸代码（000001）与带交易所后缀（000001.SZ）；返回键沿用请求里的写法
+    resolved: dict[str, str] = {}
+    for w in wanted:
+        if w in code_set:
+            resolved[w] = w
+        elif w.upper() in code_set:
+            resolved[w] = w.upper()
+        elif w in bare_map:
+            resolved[w] = bare_map[w]
+    if not resolved:
+        return {
+            "date": target.isoformat(),
+            "source": "local_daily",
+            "note": "本地日线最新收盘价，非实时行情",
+            "items": {},
+        }
+    sub = frame[frame["ts_code"].astype(str).isin(set(resolved.values()))]
+    ts_to_requested: dict[str, list[str]] = {}
+    for req, ts in resolved.items():
+        ts_to_requested.setdefault(ts, []).append(req)
     items: dict[str, dict] = {}
     for row in sub.itertuples():
         try:
-            items[row.ts_code] = {
+            quote = {
                 "close": round(float(row.close), 2),
                 "pct_chg": round(float(row.pct_chg), 2),
                 "name": names.get(row.ts_code, ""),
             }
         except (TypeError, ValueError):
             continue
+        for req in ts_to_requested.get(str(row.ts_code), []):
+            items[req] = dict(quote)
     return {
         "date": target.isoformat(),
         "source": "local_daily",
