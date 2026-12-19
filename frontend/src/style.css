@@ -1,0 +1,107 @@
+/* Sentinel H5：简洁、大白话风格，新手一眼看懂 */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #f5f6f8;
+  --card: #ffffff;
+  --text: #1f2329;
+  --muted: #8a9099;
+  --border: #e4e7eb;
+  --primary: #2f6fed;
+  --primary-soft: #eaf1ff;
+  --up: #d93a3a;      /* 涨/盈利：红（A股习惯） */
+  --down: #17a866;    /* 跌/亏损：绿 */
+  --radius: 10px;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.6;
+  padding: 24px 16px 60px;
+}
+
+.container { max-width: 900px; margin: 0 auto; }
+
+header { text-align: center; margin-bottom: 24px; }
+header h1 { font-size: 24px; font-weight: 600; }
+header p { color: var(--muted); font-size: 13px; margin-top: 4px; }
+
+/* 步骤导航 */
+.steps { display: flex; gap: 6px; margin-bottom: 20px; flex-wrap: wrap; }
+.step-tab {
+  flex: 1 1 120px; padding: 10px 8px; text-align: center; font-size: 13px;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  color: var(--muted); cursor: pointer; user-select: none;
+}
+.step-tab.active { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.step-tab.done { color: var(--down); }
+
+/* 卡片 */
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 20px; margin-bottom: 16px;
+}
+.card h2 { font-size: 17px; font-weight: 600; margin-bottom: 4px; }
+.card .hint { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+
+.panel { display: none; }
+.panel.active { display: block; }
+
+/* 表单 */
+label { display: block; font-size: 13px; margin: 12px 0 6px; font-weight: 500; }
+input[type=text], input[type=password], input[type=number], select {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+  font-size: 14px; background: #fff; color: var(--text);
+}
+.row { display: flex; gap: 12px; flex-wrap: wrap; }
+.row > * { flex: 1 1 160px; }
+
+button {
+  padding: 10px 18px; border: none; border-radius: 8px; font-size: 14px;
+  background: var(--primary); color: #fff; cursor: pointer; margin-top: 16px;
+}
+button:hover { opacity: .9; }
+button:disabled { background: #c8cdd5; cursor: not-allowed; }
+button.ghost { background: var(--card); color: var(--primary); border: 1px solid var(--primary); }
+
+/* 进度 */
+.progress-bar { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; margin-top: 12px; }
+.progress-fill { height: 100%; background: var(--primary); width: 0; transition: width .2s; }
+.status-line { font-size: 13px; color: var(--muted); margin-top: 8px; }
+
+/* 参数表 */
+.stage { border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 12px; }
+.stage h3 { font-size: 15px; font-weight: 600; margin-bottom: 10px; color: var(--primary); }
+.param { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--bg); }
+.param:first-of-type { border-top: none; }
+.param-label { flex: 1; font-size: 13px; }
+.param-label small { display: block; color: var(--muted); font-size: 12px; }
+.param input[type=number] { width: 100px; flex: 0 0 100px; }
+.param input[type=checkbox] { width: 20px; height: 20px; flex: 0 0 20px; }
+
+/* 结果指标 */
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.metric { background: var(--bg); border-radius: 8px; padding: 14px; text-align: center; }
+.metric .value { font-size: 24px; font-weight: 600; }
+.metric .name { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.metric .value.up { color: var(--up); }
+.metric .value.down { color: var(--down); }
+
+/* 图表 */
+.chart-wrap { width: 100%; overflow-x: auto; }
+svg.chart { width: 100%; height: 220px; }
+
+/* 表格 */
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+th { background: var(--bg); font-weight: 500; color: var(--muted); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.up-text { color: var(--up); }
+.down-text { color: var(--down); }
+
+.note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.error { color: var(--up); font-size: 13px; margin-top: 8px; }
+.loading { color: var(--muted); font-size: 13px; padding: 12px 0; }
