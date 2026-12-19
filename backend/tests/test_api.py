@@ -127,3 +127,18 @@ def test_backtest_async_start_and_status(monkeypatch):
 
 def test_backtest_status_unknown():
     assert client.get("/api/v1/backtest/status/nope").status_code == 404
+
+
+def test_token_config_roundtrip(tmp_path, monkeypatch):
+    """Token 配置接口：保存后可读回，空 Token 拒绝，删除后为空。"""
+    monkeypatch.setenv("SENTINEL_DATA_DIR", str(tmp_path))
+    assert client.get("/api/v1/config/token").json()["token"] == ""
+
+    r = client.put("/api/v1/config/token", json={"token": "  my_api_token  "})
+    assert r.status_code == 200
+    assert client.get("/api/v1/config/token").json()["token"] == "my_api_token"
+    assert (tmp_path / "token.txt").exists()
+
+    assert client.put("/api/v1/config/token", json={"token": "   "}).status_code == 400
+    assert client.delete("/api/v1/config/token").status_code == 200
+    assert client.get("/api/v1/config/token").json()["token"] == ""
