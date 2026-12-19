@@ -15,6 +15,7 @@ from datetime import date
 
 import pandas as pd
 
+from ..market_rules import is_sealed_limit_down, is_sealed_limit_up
 from ..strategy.params import StrategyParams
 from ..strategy.screen_batch import passed_set
 from .adjust import with_adjusted
@@ -45,13 +46,15 @@ class BacktestEngine:
         self.costs = costs or CostConfig()
         self.initial_cash = initial_cash
         self._on_log = None  # run() 时注入，用于逐笔打印过程日志
+        self._names: dict[str, str] = {}  # 股票名称（识别 ST 涨跌停阈值用）
 
     def run(self, data: pd.DataFrame,
             volume_ratios: dict[tuple[str, date], float] | None = None,
             turnovers: dict[tuple[str, date], float] | None = None,
             on_progress=None,
             passed: set[tuple[str, date]] | None = None,
-            on_log=None) -> BacktestResult:
+            on_log=None,
+            names: dict[str, str] | None = None) -> BacktestResult:
         """运行回测。
 
         data: 全市场日线，含列 ts_code, trade_date, open, high, low, close（可含更多列）。
@@ -61,6 +64,7 @@ class BacktestEngine:
         on_log: 可选回调 (text)，逐笔记录买卖与风控事件，供界面实时打印日志。
         """
         self._on_log = on_log
+        self._names = names or {}
         if data.empty:
             if on_progress:
                 on_progress(0, 0, "所选区间没有数据")
@@ -123,6 +127,11 @@ class BacktestEngine:
                 if bar is None:
                     continue
                 pos.hold_days += 1
+                # 跌停封死卖不掉：顺延到下一交易日再试（不能假装成交）
+                if self._sealed_down(bar, code):
+                    if self._on_log:
+                        self._on_log(f"{day} {code} 跌停封死，卖不出，顺延至下一交易日")
+                    continue
                 # 移动止损：用截至昨日的持仓最高价上移止损线，避免用到今日盘中信息
                 if risk.trailing_stop_pct > 0 and pos.peak_price > 0:
                     trail = pos.peak_price * (1 - risk.trailing_stop_pct / 100.0)
@@ -149,7 +158,7 @@ class BacktestEngine:
                     equity_now <= peak_equity * (1 - risk.account_stop_pct / 100.0)):
                 for code, pos in list(account.positions.items()):
                     bar = bars.get(code)
-                    if bar is not None:
+                    if bar is not None and not self._sealed_down(bar, code):
                         self._close_position(
                             account, pos, "账户止损",
                             self._sell_exec_price(float(bar.close)), day,
@@ -161,6 +170,16 @@ class BacktestEngine:
                         f"较最高 {peak_equity:,.0f} 元回撤超过 {risk.account_stop_pct:g}%，"
                         f"清仓并停止开新仓"
                     )
+
+            # 熔断后仍有持仓（跌停封死卖不掉的）：每个交易日继续尝试清仓
+            if halted and account.positions:
+                for code, pos in list(account.positions.items()):
+                    bar = bars.get(code)
+                    if bar is not None and not self._sealed_down(bar, code):
+                        self._close_position(
+                            account, pos, "账户止损",
+                            self._sell_exec_price(float(bar.close)), day,
+                        )
 
             # 买入：出手要少 —— 持仓上限 + 两次买入间隔 + 亏损后冷静期
             can_buy = (not halted and
@@ -177,6 +196,9 @@ class BacktestEngine:
                         continue
                     close = float(bar.close)
                     if close <= 0:
+                        continue
+                    # 涨停封板（收盘=最高价）按收盘价买不到，跳过
+                    if self._sealed_up(bar, code):
                         continue
                     cash_before = account.cash
                     self._open_position(account, code, day, close, None, budget=budget)
@@ -197,15 +219,32 @@ class BacktestEngine:
         final = equity_curve[-1].equity if equity_curve else self.initial_cash
         return BacktestResult(equity_curve, account.trades, self.initial_cash, final)
 
+    def _sealed_up(self, bar, code: str) -> bool:
+        """当日是否涨停封板（买不到）。"""
+        return is_sealed_limit_up(
+            getattr(bar, "pct_chg", None), getattr(bar, "high", None),
+            getattr(bar, "close", None), code, self._names.get(code, ""),
+        )
+
+    def _sealed_down(self, bar, code: str) -> bool:
+        """当日是否跌停封板（卖不掉）。"""
+        return is_sealed_limit_down(
+            getattr(bar, "pct_chg", None), getattr(bar, "low", None),
+            getattr(bar, "close", None), code, self._names.get(code, ""),
+        )
+
     def _check_exit(self, pos: Position, bar: pd.Series,
                     support: float | None = None) -> tuple[str | None, float]:
         """检查卖出触发。返回 (原因, 成交价)；未触发返回 (None, 0)。"""
         high, low = float(bar["high"]), float(bar["low"])
         close = float(bar["close"])
-        open_ = float(bar["open"]) if "open" in bar else low
+        has_open = "open" in bar
+        open_ = float(bar["open"]) if has_open else low
         # 同日双触发，保守按止损先
         if low <= pos.stop_loss_price:
-            return "止损", self._sell_exec_price(pos.stop_loss_price)
+            # 跳空低开跌破止损：开盘即低于止损价，只能按开盘价成交（不能按止损价幻想成交）
+            trigger = min(pos.stop_loss_price, open_) if has_open and open_ > 0 else pos.stop_loss_price
+            return "止损", self._sell_exec_price(trigger)
         # 跌破支撑位离场：跳空低开则按开盘价成交，避免用不现实的价格
         if support is not None and support > 0 and low <= support:
             trigger = min(support, open_) if open_ > 0 else support

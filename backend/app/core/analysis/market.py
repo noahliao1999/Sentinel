@@ -23,32 +23,14 @@ import pandas as pd
 from data.paths import data_dir
 from data.service import DataService
 
+from ..market_rules import is_limit_up as _is_limit_up
+from ..market_rules import limit_threshold as _limit_threshold
+
 INDUSTRY_FILE = "industry.csv"
 
 # 分析只用到这些列，读整年时按需读取，避免加载无关列
 _DAY_COLS = ["trade_date", "ts_code", "pct_chg", "close", "high", "amount"]
 _MIN_STOCKS_PER_DAY = 100  # 低于此数量的日期视为脏数据（拉数异常产生的周末单条）
-
-
-# 涨停阈值：按代码前缀区分板块
-def _limit_threshold(ts_code: str, name: str = "") -> float:
-    code = str(ts_code).split(".")[0]
-    if "ST" in name.upper():
-        return 4.8
-    if code.startswith(("300", "301", "688", "689")):
-        return 19.8
-    if code.startswith(("8", "4", "92")):
-        return 29.8
-    return 9.8
-
-
-def _is_limit_up(pct_chg: float, ts_code: str, name: str = "") -> bool:
-    """涨停判断：涨幅达阈值，且收盘价等于最高价（封板）。"""
-    try:
-        pct = float(pct_chg)
-    except (TypeError, ValueError):
-        return False
-    return pct >= _limit_threshold(ts_code, name)
 
 
 def clear_cache() -> None:

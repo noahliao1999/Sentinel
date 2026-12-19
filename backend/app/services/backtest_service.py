@@ -43,9 +43,10 @@ class BacktestService:
         if on_progress:
             on_progress(0, 0, f"已加载 {len(frame)} 条日线，开始筛选与撮合…")
 
-        # 2. 跑引擎
+        # 2. 跑引擎（传入股票名称用于 ST 涨跌停阈值识别）
         engine = BacktestEngine(params=params)
-        result = engine.run(frame, on_progress=on_progress, on_log=on_log)
+        result = engine.run(frame, on_progress=on_progress, on_log=on_log,
+                            names=self._names())
 
         # 3. 指标
         report_metrics = BacktestMetrics(
@@ -73,6 +74,17 @@ class BacktestService:
 
         return BacktestReport(metrics=report_metrics, equity_curve=curve,
                               trades=trades, benchmark=benchmark)
+
+    def _names(self) -> dict[str, str]:
+        """取股票名称映射；数据服务不支持或异常时返回空字典。"""
+        getter = getattr(self._data, "names", None)
+        if not callable(getter):
+            return {}
+        try:
+            value = getter()
+        except Exception:
+            return {}
+        return value if isinstance(value, dict) else {}
 
     def _benchmark(self, start: date, end: date, result) -> BenchmarkItem | None:
         """从数据服务取沪深300日线做对比；拉不到就返回 None，明确标注无数据。"""

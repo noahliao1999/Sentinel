@@ -14,6 +14,32 @@ from data.storage.parquet_store import DailyStore
 
 # 单年概况缓存：键含 (路径, 修改时间, 大小)，文件没变就不重复读
 _YEAR_CACHE: dict[tuple[str, int, int], dict] = {}
+# 股票名称缓存（来自 industry.csv，识别 ST 涨跌停阈值用）
+_NAMES_CACHE: tuple[str, int, int, dict[str, str]] | None = None
+
+
+def _names_from_industry() -> dict[str, str]:
+    """读取本地行业缓存里的 ts_code -> name 映射（文件未变则命中缓存）。"""
+    global _NAMES_CACHE
+    path = data_dir() / "industry.csv"
+    if not path.exists():
+        return {}
+    try:
+        st = path.stat()
+    except OSError:
+        return {}
+    if (_NAMES_CACHE is not None and _NAMES_CACHE[0] == str(path)
+            and _NAMES_CACHE[1] == st.st_mtime_ns and _NAMES_CACHE[2] == st.st_size):
+        return _NAMES_CACHE[3]
+    try:
+        frame = pd.read_csv(path, dtype=str)
+    except Exception:
+        return {}
+    if "ts_code" not in frame.columns or "name" not in frame.columns:
+        return {}
+    mapping = dict(zip(frame["ts_code"], frame["name"].fillna("")))
+    _NAMES_CACHE = (str(path), st.st_mtime_ns, st.st_size, mapping)
+    return mapping
 
 
 def _inspect_year_file(path: Path) -> dict:
@@ -38,6 +64,20 @@ def _inspect_year_file(path: Path) -> dict:
     }
 
 
+_MIN_STOCKS_PER_DAY = 100
+
+
+def _drop_dirty_days(frame: pd.DataFrame) -> pd.DataFrame:
+    """剔除当日股票数不足 100 只的脏日期（周末单条/拉数异常残留）。"""
+    if frame.empty or "trade_date" not in frame.columns or "ts_code" not in frame.columns:
+        return frame
+    counts = frame.groupby("trade_date")["ts_code"].nunique()
+    bad = counts[counts < _MIN_STOCKS_PER_DAY].index
+    if len(bad) == 0:
+        return frame
+    return frame[~frame["trade_date"].isin(bad)]
+
+
 class DataService:
     """只读数据服务。拉取由 pull 命令负责，本类只提供查询。"""
 
@@ -45,8 +85,17 @@ class DataService:
         self._store = store or DailyStore()
 
     def daily(self, start: date, end: date, codes: list[str] | None = None) -> pd.DataFrame:
-        """返回日线 DataFrame，列见 data.storage.parquet_store.COLUMNS。"""
-        return self._store.read(start, end, codes)
+        """返回日线 DataFrame，列见 data.storage.parquet_store.COLUMNS。
+
+        自动剔除脏日期（当日股票数 < 100 的日期，多为拉数异常产生的周末单条记录），
+        避免假交易日进入回测与信号分析。
+        """
+        frame = self._store.read(start, end, codes)
+        return _drop_dirty_days(frame)
+
+    def names(self) -> dict[str, str]:
+        """股票代码 -> 名称（本地缓存，无缓存返回空字典）。"""
+        return _names_from_industry()
 
     def available_years(self) -> list[int]:
         """返回已有数据年份（扫描分片文件）。"""

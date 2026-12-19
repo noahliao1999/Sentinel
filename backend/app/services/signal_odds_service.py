@@ -37,7 +37,16 @@ class SignalOddsService:
         if target_day is None:
             target_day = frame["trade_date"].max()
 
-        result = signal_odds.analyze(frame, target_day, params)
+        names = {}
+        getter = getattr(self._data, "names", None)
+        if callable(getter):
+            try:
+                value = getter()
+                names = value if isinstance(value, dict) else {}
+            except Exception:
+                names = {}
+
+        result = signal_odds.analyze(frame, target_day, params, names=names)
 
         candidates = []
         for c in result.candidates:

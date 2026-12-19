@@ -62,3 +62,25 @@ def test_summary_cache_refreshes_after_append(tmp_path, monkeypatch):
     assert s["rows"] == 2
     assert s["stocks"] == 2
     assert s["end"] == "2025-01-06"
+
+
+def test_daily_drops_dirty_days(tmp_path, monkeypatch):
+    """当日股票数不足 100 的脏日期（周末单条）不进入回测取数。"""
+    monkeypatch.setenv("SENTINEL_DATA_DIR", str(tmp_path))
+    store = DailyStore()
+    clean = [make_bar(f"{i:06d}.SZ", date(2025, 1, 2)) for i in range(1, 121)]
+    dirty = [make_bar("000001.SZ", date(2025, 1, 4))]  # 周末单条
+    store.append(clean + dirty)
+    frame = DataService().daily(date(2025, 1, 1), date(2025, 1, 10))
+    assert set(frame["trade_date"].astype(str)) == {"2025-01-02"}
+
+
+def test_names_reads_industry_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("SENTINEL_DATA_DIR", str(tmp_path))
+    (tmp_path / "industry.csv").write_text(
+        "ts_code,industry,name\n000001.SZ,银行,平安银行\n000002.SZ,房地产,ST某科\n",
+        encoding="utf-8",
+    )
+    names = DataService().names()
+    assert names["000001.SZ"] == "平安银行"
+    assert names["000002.SZ"] == "ST某科"

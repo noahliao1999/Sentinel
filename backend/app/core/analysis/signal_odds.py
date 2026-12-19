@@ -25,6 +25,7 @@ import pandas as pd
 
 from ..backtest.adjust import with_adjusted
 from ..backtest.costs import CostConfig, buy_cost, sell_cost
+from ..market_rules import is_sealed_limit_down, is_sealed_limit_up
 from ..strategy.params import StrategyParams
 from ..strategy.screen_batch import passed_set
 
@@ -69,7 +70,8 @@ class SignalOddsResult:
 
 def analyze(data: pd.DataFrame, target_day: date,
             params: StrategyParams | None = None,
-            costs: CostConfig | None = None) -> SignalOddsResult:
+            costs: CostConfig | None = None,
+            names: dict[str, str] | None = None) -> SignalOddsResult:
     """计算目标日候选股的历史信号胜率。
 
     data: 全市场日线（ts_code, trade_date, open, high, low, close），截至 target_day。
@@ -77,6 +79,7 @@ def analyze(data: pd.DataFrame, target_day: date,
     """
     params = params or StrategyParams()
     costs = costs or CostConfig()
+    names = names or {}
     risk = params.risk
 
     if data.empty:
@@ -114,6 +117,10 @@ def analyze(data: pd.DataFrame, target_day: date,
         high = g["adj_high"].to_numpy(dtype=float)
         low = g["adj_low"].to_numpy(dtype=float)
         close = g["adj_close"].to_numpy(dtype=float)
+        # 封板判定必须用原始涨跌幅（复权会改变涨跌幅数值）
+        pct = (g["pct_chg"].to_numpy(dtype=float)
+               if "pct_chg" in g.columns else None)
+        code_name = names.get(code, "")
         outcomes: list[Outcome] = []
         for sig_day in sorted(signals_by_code.get(code, [])):
             i = pos.get(sig_day)
@@ -123,6 +130,7 @@ def analyze(data: pd.DataFrame, target_day: date,
                 i, days, open_, high, low, close, risk, costs,
                 exit_on_support=params.price.exit_on_support_break,
                 support_window=params.price.support_window,
+                pct=pct, ts_code=code, name=code_name,
             )
             if outcome is not None:  # 数据不足以完成平仓的样本跳过
                 outcomes.append(outcome)
@@ -142,12 +150,17 @@ def analyze(data: pd.DataFrame, target_day: date,
 
 def _simulate_one(i: int, days: list, open_, high, low, close, risk,
                   costs: CostConfig, exit_on_support: bool = False,
-                  support_window: int = 20) -> Outcome | None:
+                  support_window: int = 20, pct=None, ts_code: str = "",
+                  name: str = "") -> Outcome | None:
     """模拟单个历史信号：i 为信号日在数组中的位置，之后逐日按止盈/止损/到期卖出。
 
-    返回 None 表示后续数据不足以完成这笔交易（不计入样本）。
+    - 信号日涨停封板 → 按收盘价买不到，该信号不成立（返回 None，不计样本）；
+    - 持有期跌停封死 → 当日卖不掉，顺延到下一交易日；
+    - 返回 None 表示后续数据不足以完成这笔交易（不计入样本）。
     """
     sig_day = days[i]
+    if pct is not None and is_sealed_limit_up(pct[i], high[i], close[i], ts_code, name):
+        return None
     buy_exec = float(close[i]) * (1 + costs.slippage_pct / 100.0)
     if buy_exec <= 0:
         return None
@@ -172,9 +185,14 @@ def _simulate_one(i: int, days: list, open_, high, low, close, risk,
             trail = peak * (1 - risk.trailing_stop_pct / 100.0)
             if trail > stop:
                 stop = trail
-        # 同日双触发按止损先（与引擎一致）
+        # 跌停封死卖不掉：顺延到下一交易日再判断（与引擎一致）
+        if pct is not None and is_sealed_limit_down(pct[j], low[j], close[j], ts_code, name):
+            peak = max(peak, float(high[j]))
+            continue
+        # 同日双触发按止损先（与引擎一致）；跳空低开按开盘价成交
         if low[j] <= stop:
-            return _finish(sig_day, days[j], stop, shares, buy_amount, buy_fee, "止损", costs)
+            trigger = min(stop, float(open_[j])) if open_[j] > 0 else stop
+            return _finish(sig_day, days[j], trigger, shares, buy_amount, buy_fee, "止损", costs)
         # 跌破支撑位离场：支撑位 = 前 N 日最低价（不含当日，与引擎一致）
         if exit_on_support and j >= support_window:
             support = float(low[j - support_window:j].min())
