@@ -80,3 +80,41 @@ def test_ma_window_changes_screen_result():
     assert screen("X", day, df, slow).passed is False
     assert ("X", day) in passed_set(df, fast)
     assert ("X", day) not in passed_set(df, slow)
+
+
+def test_drawdown_window_and_gain_window_are_effective():
+    """回撤观察窗口与涨幅窗口都是真旋钮：换窗口会改变筛选结论。"""
+    from backend.app.core.strategy.params import PositionParams, TrendParams
+
+    rows = []
+    start = date(2025, 1, 1)
+    # 前 10 天 50，随后 15 天 20，最后 5 天从 20 涨到 24
+    for i in range(30):
+        if i < 10:
+            p = 50.0
+        elif i < 25:
+            p = 20.0
+        else:
+            p = 20.0 + (i - 24) * 0.8
+        rows.append({"ts_code": "X", "trade_date": start + timedelta(days=i),
+                     "open": p, "high": p, "low": p, "close": p})
+    df = pd.DataFrame(rows)
+    day = df["trade_date"].max()
+
+    trend = TrendParams(ma_window=20, max_deviation_pct=30)
+    # 全部历史看回撤：50 -> 24 回撤 52%，位置合格
+    full = StrategyParams(trend=trend, position=PositionParams(
+        drawdown_window=0, min_drawdown_pct=35, gain_window=20, max_recent_gain_pct=20))
+    # 只看近 5 天高点：最高就是 24，回撤 0%，位置不合格
+    recent = StrategyParams(trend=trend, position=PositionParams(
+        drawdown_window=5, min_drawdown_pct=35, gain_window=20, max_recent_gain_pct=20))
+    assert screen("X", day, df, full).passed is True
+    assert screen("X", day, df, recent).passed is False
+
+    # 涨幅窗口：近 20 日从 20 到 24 涨 20% 超 10% 拒绝；只看近 3 日只涨约 7% 合格
+    short_gain = StrategyParams(trend=trend, position=PositionParams(
+        drawdown_window=0, min_drawdown_pct=35, gain_window=3, max_recent_gain_pct=10))
+    long_gain = StrategyParams(trend=trend, position=PositionParams(
+        drawdown_window=0, min_drawdown_pct=35, gain_window=20, max_recent_gain_pct=10))
+    assert screen("X", day, df, short_gain).passed is True
+    assert screen("X", day, df, long_gain).passed is False

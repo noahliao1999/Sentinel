@@ -34,11 +34,13 @@ def passed_set(data: pd.DataFrame, params: StrategyParams | None = None) -> set[
         # 均线窗口由参数决定，窗口不足不通过（与 screen 的 min_periods 一致）
         ma_window = params.trend.ma_window
         ma20 = close.rolling(ma_window, min_periods=ma_window).mean()
-        # 距高点回撤：历史累计最高价 vs 当日最高价（与 drawdown_from_high 一致）
-        peak = high.cummax()
+        # 距高点回撤：观察窗口内最高价 vs 当日最高价（窗口 0 表示全部历史）
+        dd_window = params.position.drawdown_window
+        peak = high.rolling(dd_window, min_periods=1).max() if dd_window > 0 else high.cummax()
         drawdown = (peak - high) / peak.where(peak != 0) * 100
-        # 近 20 日涨幅：相对 19 个交易日前的收盘价（与 recent_gain_pct 一致）
-        prev = close.shift(19)
+        # 近 N 日涨幅：相对 N-1 个交易日前的收盘价（与 recent_gain_pct 一致）
+        gain_window = params.position.gain_window
+        prev = close.shift(gain_window - 1)
         gain = (close - prev) / prev.where(prev != 0) * 100
 
         if params.trend.long_term_up:

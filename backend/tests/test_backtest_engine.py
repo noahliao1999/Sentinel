@@ -315,3 +315,42 @@ def test_position_size_allows_multiple_positions():
     # 每笔只用约 40% 资金，而不是一把梭
     first = result.trades[0]
     assert first.buy_price * first.shares < 0.5 * 1_000_000
+
+
+def test_support_break_exit():
+    """开启跌破支撑位离场：跌破前 N 日低点就卖，优先于远得多的固定止损。"""
+    from backend.app.core.strategy.params import PriceParams
+
+    rows = []
+    start = date(2025, 1, 1)
+    bars = [
+        (10.0, 10.1, 9.8, 10.0),   # day0
+        (10.0, 10.1, 9.8, 10.0),   # day1
+        (10.0, 10.1, 9.8, 10.0),   # day2
+        (10.0, 10.1, 9.8, 10.0),   # day3 买入日
+        (9.9, 9.95, 9.5, 9.7),     # day4 跌破支撑 9.8，按 min(9.8, 开盘9.9) 成交
+    ]
+    for i, (o, h, l, c) in enumerate(bars):
+        rows.append({"ts_code": "X", "trade_date": date.fromordinal(start.toordinal() + i),
+                     "open": o, "high": h, "low": l, "close": c})
+    df = pd.DataFrame(rows)
+    days = sorted(df["trade_date"])
+    params = StrategyParams(
+        price=PriceParams(support_window=3, exit_on_support_break=True),
+        risk=RiskParams(stop_loss_pct=50, take_profit_pct=100, max_hold_days=100,
+                        max_open_positions=1, min_days_between_entries=0,
+                        cooldown_days_after_loss=0, account_stop_pct=0),
+    )
+    result = BacktestEngine(params=params).run(df, passed={("X", days[3])})
+    assert len(result.trades) == 1
+    trade = result.trades[0]
+    assert trade.exit_reason == "支撑止损"
+    assert trade.sell_price < 9.8 and trade.sell_price > 9.7  # 9.8 扣滑点
+
+    # 关掉开关时，同一段数据应触发 50% 的固定止损而不是支撑止损（跌不到 50% 则持有到期）
+    base_params = StrategyParams(
+        price=PriceParams(support_window=3, exit_on_support_break=False),
+        risk=params.risk,
+    )
+    base_result = BacktestEngine(params=base_params).run(df, passed={("X", days[3])})
+    assert all(t.exit_reason != "支撑止损" for t in base_result.trades)

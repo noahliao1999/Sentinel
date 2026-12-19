@@ -70,6 +70,18 @@ class BacktestEngine:
                 on_progress(0, 0, "正在批量计算选股信号…")
             passed = passed_set(data, self.params)
 
+        # 支撑位离场：预计算每只票每个交易日"前 N 日最低价"（不含当日，防未来函数）
+        supports: dict[tuple[str, date], float] = {}
+        price = self.params.price
+        if price.exit_on_support_break:
+            n = price.support_window
+            for code, g in data.groupby("ts_code", sort=False):
+                g = g.sort_values("trade_date")
+                sup = g["low"].astype(float).rolling(n, min_periods=n).min().shift(1)
+                for d, v in zip(g["trade_date"], sup):
+                    if v == v and v > 0:
+                        supports[(code, d)] = float(v)
+
         days = sorted(data["trade_date"].unique())
         by_day: dict[date, pd.DataFrame] = {
             day: group for day, group in data.groupby("trade_date")
@@ -101,7 +113,10 @@ class BacktestEngine:
                     if trail > pos.stop_loss_price:
                         pos.stop_loss_price = trail
                 exit_reason, exit_price = self._check_exit(
-                    pos, pd.Series({"high": bar.high, "low": bar.low, "close": bar.close})
+                    pos,
+                    pd.Series({"open": bar.open, "high": bar.high,
+                               "low": bar.low, "close": bar.close}),
+                    support=supports.get((code, day)),
                 )
                 if exit_reason:
                     self._close_position(account, pos, exit_reason, exit_price, day)
@@ -160,13 +175,19 @@ class BacktestEngine:
         final = equity_curve[-1].equity if equity_curve else self.initial_cash
         return BacktestResult(equity_curve, account.trades, self.initial_cash, final)
 
-    def _check_exit(self, pos: Position, bar: pd.Series) -> tuple[str | None, float]:
+    def _check_exit(self, pos: Position, bar: pd.Series,
+                    support: float | None = None) -> tuple[str | None, float]:
         """检查卖出触发。返回 (原因, 成交价)；未触发返回 (None, 0)。"""
         high, low = float(bar["high"]), float(bar["low"])
         close = float(bar["close"])
+        open_ = float(bar["open"]) if "open" in bar else low
         # 同日双触发，保守按止损先
         if low <= pos.stop_loss_price:
             return "止损", self._sell_exec_price(pos.stop_loss_price)
+        # 跌破支撑位离场：跳空低开则按开盘价成交，避免用不现实的价格
+        if support is not None and support > 0 and low <= support:
+            trigger = min(support, open_) if open_ > 0 else support
+            return "支撑止损", self._sell_exec_price(trigger)
         if high >= pos.take_profit_price:
             return "止盈", self._sell_exec_price(pos.take_profit_price)
         if pos.hold_days >= self.params.risk.max_hold_days:

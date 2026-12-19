@@ -108,6 +108,7 @@ def analyze(data: pd.DataFrame, target_day: date,
         g = g.sort_values("trade_date")
         days = g["trade_date"].tolist()
         pos = {day: i for i, day in enumerate(days)}
+        open_ = g["open"].to_numpy(dtype=float)
         high = g["high"].to_numpy(dtype=float)
         low = g["low"].to_numpy(dtype=float)
         close = g["close"].to_numpy(dtype=float)
@@ -116,7 +117,11 @@ def analyze(data: pd.DataFrame, target_day: date,
             i = pos.get(sig_day)
             if i is None:
                 continue
-            outcome = _simulate_one(i, days, high, low, close, risk, costs)
+            outcome = _simulate_one(
+                i, days, open_, high, low, close, risk, costs,
+                exit_on_support=params.price.exit_on_support_break,
+                support_window=params.price.support_window,
+            )
             if outcome is not None:  # 数据不足以完成平仓的样本跳过
                 outcomes.append(outcome)
         result.append(_summarize(code, outcomes))
@@ -133,8 +138,9 @@ def analyze(data: pd.DataFrame, target_day: date,
     )
 
 
-def _simulate_one(i: int, days: list, high, low, close, risk,
-                  costs: CostConfig) -> Outcome | None:
+def _simulate_one(i: int, days: list, open_, high, low, close, risk,
+                  costs: CostConfig, exit_on_support: bool = False,
+                  support_window: int = 20) -> Outcome | None:
     """模拟单个历史信号：i 为信号日在数组中的位置，之后逐日按止盈/止损/到期卖出。
 
     返回 None 表示后续数据不足以完成这笔交易（不计入样本）。
@@ -167,6 +173,13 @@ def _simulate_one(i: int, days: list, high, low, close, risk,
         # 同日双触发按止损先（与引擎一致）
         if low[j] <= stop:
             return _finish(sig_day, days[j], stop, shares, buy_amount, buy_fee, "止损", costs)
+        # 跌破支撑位离场：支撑位 = 前 N 日最低价（不含当日，与引擎一致）
+        if exit_on_support and j >= support_window:
+            support = float(low[j - support_window:j].min())
+            if support > 0 and low[j] <= support:
+                trigger = min(support, float(open_[j])) if open_[j] > 0 else support
+                return _finish(sig_day, days[j], trigger, shares, buy_amount, buy_fee,
+                               "支撑止损", costs)
         if high[j] >= take:
             return _finish(sig_day, days[j], take, shares, buy_amount, buy_fee, "止盈", costs)
         if hold_days >= max_hold:

@@ -53,9 +53,17 @@ class PositionParams(BaseModel):
             "从高点跌下来才有空间（距高点回撤至少这么多）。第一版用它代替需5000积分的筹码集中度"
         ),
     )
+    drawdown_window: int = Field(
+        default=0, ge=0,
+        json_schema_extra=_help("回撤看最近多少天的高点（0=全部历史，250约一年）"),
+    )
     max_recent_gain_pct: float = Field(
         default=20.0, ge=0,
-        json_schema_extra=_help("近20日涨幅不超过这个数，短期涨太多不追"),
+        json_schema_extra=_help("近N日涨幅不超过这个数，短期涨太多不追"),
+    )
+    gain_window: int = Field(
+        default=20, ge=2,
+        json_schema_extra=_help("上面说的近N日是最近多少个交易日"),
     )
 
 
@@ -69,6 +77,10 @@ class PriceParams(BaseModel):
     support_window: int = Field(
         default=20, ge=2,
         json_schema_extra=_help("支撑位取近N日低点，跌破这里就离场"),
+    )
+    exit_on_support_break: bool = Field(
+        default=False,
+        json_schema_extra=_help("跌破支撑位就离场（开关；配合上面的支撑位天数）"),
     )
 
 

@@ -102,12 +102,14 @@ def screen(ts_code: str, day: date, history: pd.DataFrame, params: StrategyParam
         ))
 
     # 三、位置划不划算
-    drawdown = drawdown_from_high(high)
-    gain = recent_gain_pct(close, 20)
+    dd_window = params.position.drawdown_window
+    drawdown = drawdown_from_high(high.tail(dd_window) if dd_window > 0 else high)
+    gain_window = params.position.gain_window
+    gain = recent_gain_pct(close, gain_window)
     pos_ok = drawdown >= params.position.min_drawdown_pct and gain <= params.position.max_recent_gain_pct
     stages.append(StageResult(
         "位置划不划算", pos_ok,
-        f"距高点回撤{drawdown:.1f}%、近20日涨{gain:.1f}%，"
+        f"距高点回撤{drawdown:.1f}%、近{gain_window}日涨{gain:.1f}%，"
         + ("位置合适" if pos_ok else "位置偏高，先不追"),
     ))
 

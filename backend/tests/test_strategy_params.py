@@ -16,9 +16,12 @@ def test_defaults_match_spec():
     assert p.volume.turnover_min_pct == 3.0
     assert p.volume.turnover_max_pct == 15.0
     assert p.position.min_drawdown_pct == 35.0
+    assert p.position.drawdown_window == 0
     assert p.position.max_recent_gain_pct == 20.0
+    assert p.position.gain_window == 20
     assert p.price.resistance_window == 20
     assert p.price.support_window == 20
+    assert p.price.exit_on_support_break is False
     assert p.risk.take_profit_pct == 12.0
     assert p.risk.stop_loss_pct == 5.0
     assert p.risk.max_hold_days == 10
@@ -59,3 +62,11 @@ def test_new_param_validation():
         RiskParams(position_size_pct=101)
     with pytest.raises(ValidationError):
         RiskParams(trailing_stop_pct=-1)
+
+
+def test_position_and_price_new_param_validation():
+    from backend.app.core.strategy.params import PositionParams
+    with pytest.raises(ValidationError):
+        PositionParams(gain_window=1)
+    with pytest.raises(ValidationError):
+        PositionParams(drawdown_window=-1)
