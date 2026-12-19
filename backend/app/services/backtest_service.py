@@ -8,13 +8,17 @@ from datetime import date
 from data.service import DataService
 
 from ..core.backtest.benchmark import compare_with_benchmark, equal_weight_index
+from ..core.backtest.costs import CostConfig
 from ..core.backtest.engine import BacktestEngine
 from ..core.backtest import metrics
 from ..core.strategy.params import StrategyParams
+from ..core.strategy.screen_batch import passed_set
 from ..schemas.backtest import (
     BacktestMetrics, BacktestReport, BenchmarkItem, EquityPoint,
-    MonthlyReturnItem, TradeItem,
+    MonthlyReturnItem, SensitivityItem, SensitivityResult, TradeItem,
 )
+
+DEFAULT_SENSITIVITY_SLIPPAGES = (0.0, 0.05, 0.1, 0.2, 0.3, 0.5)
 
 
 class BacktestService:
@@ -100,6 +104,44 @@ class BacktestService:
                               trades=trades, benchmark=benchmark,
                               equal_weight=equal_weight,
                               monthly_returns=monthly)
+
+    def sensitivity(self, start: date, end: date,
+                    params: StrategyParams | None = None,
+                    slippages: list[float] | None = None) -> SensitivityResult:
+        """滑点敏感性：同一份数据与筛选结果，仅改变滑点重跑撮合。
+
+        选股信号本身不随滑点变化，所以 passed 只算一次，各情景复用；
+        佣金、印花税、过户费与其他参数保持不变，用来回答
+        「如果实际成交比收盘价差这么多，收益还剩多少」。
+        """
+        params = params or StrategyParams()
+        scenarios = (DEFAULT_SENSITIVITY_SLIPPAGES
+                     if slippages is None else tuple(slippages))
+        frame = self._data.daily(start, end)
+        if frame.empty:
+            raise ValueError("所选区间没有数据，请先用 pull 命令拉取日线")
+        names = self._names()
+        passed = passed_set(frame, params, names=names)
+        items: list[SensitivityItem] = []
+        for slip in scenarios:
+            costs = CostConfig(slippage_pct=float(slip))
+            engine = BacktestEngine(params=params, costs=costs)
+            result = engine.run(frame, passed=passed, names=names)
+            items.append(SensitivityItem(
+                slippage_pct=round(float(slip), 2),
+                total_return_pct=round(metrics.total_return(result), 2),
+                annualized_return_pct=round(metrics.annualized_return(result), 2),
+                max_drawdown_pct=round(metrics.max_drawdown(result), 2),
+                trade_count=metrics.trade_count(result),
+                win_rate_pct=round(metrics.win_rate(result), 2),
+                sharpe_ratio=round(metrics.sharpe_ratio(result), 2),
+            ))
+        return SensitivityResult(
+            scenarios=items,
+            base_slippage_pct=CostConfig().slippage_pct,
+            note="同一份本地日线与筛选结果，仅改变滑点（买卖各一次）重跑撮合；"
+                 "佣金/印花税/过户费与其他参数不变，非实时行情。",
+        )
 
     def _names(self) -> dict[str, str]:
         """取股票名称映射；数据服务不支持或异常时返回空字典。"""

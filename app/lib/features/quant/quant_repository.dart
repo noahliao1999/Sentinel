@@ -74,6 +74,26 @@ class QuantRepository {
     return BacktestReport.fromJson(Map<String, dynamic>.from(data));
   }
 
+  /// 滑点敏感性：同一区间/参数多档滑点重跑撮合（后端需数秒，放宽超时）。
+  Future<SensitivityResult> sensitivity({
+    required String start,
+    required String end,
+    required Map<String, dynamic> params,
+    List<double>? slippages,
+  }) async {
+    final data = await _api.post(
+      '/api/v1/backtest/sensitivity',
+      body: {
+        'start': start,
+        'end': end,
+        'params': params,
+        if (slippages != null) 'slippages': slippages,
+      },
+      timeout: const Duration(seconds: 300),
+    ) as Map;
+    return SensitivityResult.fromJson(Map<String, dynamic>.from(data));
+  }
+
   /// 可选的目标交易日列表（出手胜率用）。
   Future<List<String>> signalOddsDays() async {
     final data = await _api.get('/api/v1/analysis/signal-odds/days') as Map;

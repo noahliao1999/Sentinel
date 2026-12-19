@@ -280,6 +280,58 @@ class MonthlyReturn {
       );
 }
 
+class SensitivityRow {
+  SensitivityRow({
+    required this.slippagePct,
+    required this.totalReturnPct,
+    required this.annualizedReturnPct,
+    required this.maxDrawdownPct,
+    required this.tradeCount,
+    required this.winRatePct,
+    required this.sharpeRatio,
+  });
+
+  final double slippagePct;
+  final double totalReturnPct;
+  final double annualizedReturnPct;
+  final double maxDrawdownPct;
+  final int tradeCount;
+  final double winRatePct;
+  final double sharpeRatio;
+
+  factory SensitivityRow.fromJson(Map<String, dynamic> json) => SensitivityRow(
+        slippagePct: asDouble(json['slippage_pct']),
+        totalReturnPct: asDouble(json['total_return_pct']),
+        annualizedReturnPct: asDouble(json['annualized_return_pct']),
+        maxDrawdownPct: asDouble(json['max_drawdown_pct']),
+        tradeCount: asInt(json['trade_count']),
+        winRatePct: asDouble(json['win_rate_pct']),
+        sharpeRatio: asDouble(json['sharpe_ratio']),
+      );
+}
+
+class SensitivityResult {
+  SensitivityResult({
+    required this.scenarios,
+    required this.baseSlippagePct,
+    required this.note,
+  });
+
+  final List<SensitivityRow> scenarios;
+  final double baseSlippagePct;
+  final String note;
+
+  factory SensitivityResult.fromJson(Map<String, dynamic> json) =>
+      SensitivityResult(
+        scenarios: ((json['scenarios'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => SensitivityRow.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        baseSlippagePct: asDouble(json['base_slippage_pct'], 0.05),
+        note: json['note']?.toString() ?? '',
+      );
+}
+
 class BacktestReport {
   BacktestReport({
     required this.metrics,

@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ...core.strategy.params import StrategyParams
-from ...schemas.backtest import BacktestReport
+from ...schemas.backtest import BacktestReport, SensitivityResult
 from ...services.backtest_service import BacktestService
 from ...services.backtest_task_service import BacktestTaskService
 
@@ -30,6 +30,11 @@ class BacktestRequest(BaseModel):
     params: StrategyParams | None = None  # 不传则用默认参数
 
 
+class SensitivityRequest(BacktestRequest):
+    # 不传则用默认档位 [0, 0.05, 0.1, 0.2, 0.3, 0.5]（单位 %）
+    slippages: list[float] | None = None
+
+
 @router.post("/run", response_model=BacktestReport)
 def run_backtest(req: BacktestRequest):
     try:
@@ -38,6 +43,21 @@ def run_backtest(req: BacktestRequest):
         return service.run(req.start, req.end, req.params)
     except ValueError as exc:
         # 没数据等可预期错误 -> 400，明确告诉用户，不静默返回空
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sensitivity", response_model=SensitivityResult)
+def backtest_sensitivity(req: SensitivityRequest):
+    """滑点敏感性：同一区间与参数，多档滑点重跑撮合（同步，可能需数秒）。"""
+    if req.slippages is not None:
+        if not req.slippages or len(req.slippages) > 10:
+            raise HTTPException(status_code=400, detail="滑点档位需为 1–10 个")
+        if any(s < 0 or s > 5 for s in req.slippages):
+            raise HTTPException(status_code=400, detail="滑点取值范围 0–5（%）")
+    try:
+        service = BacktestService()
+        return service.sensitivity(req.start, req.end, req.params, req.slippages)
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

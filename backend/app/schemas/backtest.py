@@ -60,6 +60,26 @@ class MonthlyReturnItem(BaseModel):
     equity: float
 
 
+class SensitivityItem(BaseModel):
+    """单一滑点情景下的回测结果（其余成本与参数不变）。"""
+
+    slippage_pct: float
+    total_return_pct: float
+    annualized_return_pct: float
+    max_drawdown_pct: float
+    trade_count: int
+    win_rate_pct: float
+    sharpe_ratio: float
+
+
+class SensitivityResult(BaseModel):
+    """滑点敏感性：同一份日线与筛选结果，仅改变滑点重跑撮合。"""
+
+    scenarios: list[SensitivityItem]
+    base_slippage_pct: float = 0.05
+    note: str = ""
+
+
 class BacktestReport(BaseModel):
     """完整回测报告：界面一次拿到所有展示所需数据。"""
 

@@ -379,7 +379,15 @@ class _BacktestRunPageState extends State<BacktestRunPage> {
           const SizedBox(width: 12),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => ReportPage(report: report)),
+              MaterialPageRoute(
+                builder: (_) => ReportPage(
+                  report: report,
+                  api: widget.api,
+                  start: widget.start,
+                  end: widget.end,
+                  params: widget.params,
+                ),
+              ),
             ),
             icon: const Icon(Icons.bar_chart, size: 16),
             label: const Text('查看回测报告'),

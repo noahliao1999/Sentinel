@@ -1,15 +1,30 @@
 import 'package:flutter/material.dart';
 
+import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
 import '../../core/format.dart';
 import '../../core/ui.dart';
 import 'equity_chart.dart';
 import 'quant_models.dart';
+import 'quant_repository.dart';
 
 class ReportPage extends StatelessWidget {
-  const ReportPage({super.key, required this.report});
+  const ReportPage({
+    super.key,
+    required this.report,
+    this.api,
+    this.start,
+    this.end,
+    this.params,
+  });
 
   final BacktestReport report;
+
+  /// 传入 api/start/end/params 后，报告页可另跑「滑点敏感性」。
+  final ApiClient? api;
+  final String? start;
+  final String? end;
+  final Map<String, dynamic>? params;
 
   @override
   Widget build(BuildContext context) {
@@ -121,6 +136,16 @@ class ReportPage extends StatelessWidget {
                     ],
             ),
             const SizedBox(height: 16),
+            if (api != null && start != null && end != null && params != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: SensitivitySection(
+                  api: api!,
+                  start: start!,
+                  end: end!,
+                  params: params!,
+                ),
+              ),
             SectionCard(
               title: '交易明细',
               subtitle: '共 ${report.trades.length} 笔',
@@ -177,4 +202,147 @@ class ReportPage extends StatelessWidget {
       );
 
   String _ratio(double? v) => v == null ? '—' : v.toStringAsFixed(2);
+}
+
+/// 滑点敏感性：按需请求后端，多档滑点重跑撮合，展示收益衰减。
+class SensitivitySection extends StatefulWidget {
+  const SensitivitySection({
+    super.key,
+    required this.api,
+    required this.start,
+    required this.end,
+    required this.params,
+  });
+
+  final ApiClient api;
+  final String start;
+  final String end;
+  final Map<String, dynamic> params;
+
+  @override
+  State<SensitivitySection> createState() => _SensitivitySectionState();
+}
+
+class _SensitivitySectionState extends State<SensitivitySection> {
+  late final QuantRepository _repo;
+  bool _loading = false;
+  String? _error;
+  SensitivityResult? _result;
+
+  @override
+  void initState() {
+    super.initState();
+    _repo = QuantRepository(widget.api);
+  }
+
+  Future<void> _run() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await _repo.sensitivity(
+        start: widget.start,
+        end: widget.end,
+        params: widget.params,
+      );
+      if (!mounted) return;
+      setState(() => _result = res);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final result = _result;
+    return SectionCard(
+      title: '滑点敏感性',
+      subtitle: '同一区间、同一筛选与参数，仅改变滑点重跑撮合：看实际成交变差时收益还剩多少',
+      action: FilledButton.icon(
+        onPressed: _loading ? null : _run,
+        icon: _loading
+            ? const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.tune, size: 16),
+        label: Text(_loading
+            ? '计算中（约 1–2 分钟）…'
+            : result == null
+                ? '运行滑点敏感性'
+                : '重新计算'),
+      ),
+      children: [
+        if (_error != null)
+          NoticeBanner(text: '计算失败：$_error', color: AppColors.down),
+        if (_error == null && result == null)
+          const Text(
+            '点击右上角按钮，后端会按 0% / 0.05% / 0.1% / 0.2% / 0.3% / 0.5% 六档滑点（买卖各一次）各跑一遍回测；'
+            '信号不随滑点变化，只重算撮合与收益，5 年区间约需 1–2 分钟。',
+            style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5),
+          ),
+        if (result != null) ...[
+          if (result.note.isNotEmpty) ...[
+            Text(result.note,
+                style: const TextStyle(
+                    fontSize: 11, color: AppColors.muted, height: 1.4)),
+            const SizedBox(height: 10),
+          ],
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: DataTable(
+              columnSpacing: 20,
+              columns: const [
+                DataColumn(label: Text('滑点')),
+                DataColumn(label: Text('总收益率')),
+                DataColumn(label: Text('年化收益')),
+                DataColumn(label: Text('最大回撤')),
+                DataColumn(label: Text('交易笔数')),
+                DataColumn(label: Text('胜率')),
+                DataColumn(label: Text('夏普')),
+              ],
+              rows: result.scenarios.map((s) {
+                final isBase = (s.slippagePct - result.baseSlippagePct).abs() <
+                    1e-6;
+                return DataRow(
+                  color: isBase
+                      ? WidgetStatePropertyAll(
+                          AppColors.primary.withValues(alpha: 0.08))
+                      : null,
+                  cells: [
+                    DataCell(Text(
+                      '${s.slippagePct.toStringAsFixed(2)}%'
+                      '${isBase ? '（默认）' : ''}',
+                      style: TextStyle(
+                        color: isBase ? AppColors.primary : AppColors.ink,
+                        fontWeight: isBase ? FontWeight.w700 : null,
+                      ),
+                    )),
+                    DataCell(Text(
+                      signedPct(s.totalReturnPct),
+                      style: TextStyle(
+                        color: s.totalReturnPct >= 0
+                            ? AppColors.up
+                            : AppColors.down,
+                      ),
+                    )),
+                    DataCell(Text(signedPct(s.annualizedReturnPct))),
+                    DataCell(Text('${s.maxDrawdownPct.toStringAsFixed(2)}%')),
+                    DataCell(Text('${s.tradeCount}')),
+                    DataCell(Text('${s.winRatePct.toStringAsFixed(1)}%')),
+                    DataCell(Text(s.sharpeRatio.toStringAsFixed(2))),
+                  ],
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 }
