@@ -62,3 +62,32 @@ def test_backtest_run_no_data_returns_400(monkeypatch):
         "start": "2025-01-01", "end": "2025-01-20",
     })
     assert r.status_code == 400
+
+
+def test_pull_requires_token():
+    r = client.post("/api/v1/data/pull", json={"years": 1})
+    assert r.status_code in (400, 422)  # token 必填
+
+
+def test_pull_requires_years_or_range():
+    r = client.post("/api/v1/data/pull", json={"token": "fake"})
+    assert r.status_code in (400, 422)
+
+
+def test_pull_status_unknown_task():
+    r = client.get("/api/v1/data/pull/nonexistent")
+    assert r.status_code == 404
+
+
+def test_pull_start_returns_task_id(monkeypatch):
+    from backend.app.api.v1 import data as data_module
+
+    fake_task = data_module.PullTask = None  # 占位，下面直接替换 service
+    class FakeService:
+        def start(self, token, years, start, end):
+            from backend.app.services.pull_service import PullTask
+            return PullTask(id="t123", status="pending")
+    monkeypatch.setattr(data_module, "_pull_service", FakeService())
+    r = client.post("/api/v1/data/pull", json={"token": "fake", "years": 1})
+    assert r.status_code == 200
+    assert r.json()["task_id"] == "t123"
