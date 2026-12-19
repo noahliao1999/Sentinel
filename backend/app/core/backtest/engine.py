@@ -13,8 +13,8 @@ from datetime import date
 
 import pandas as pd
 
-from ..strategy.filters import FilterResult, screen
 from ..strategy.params import StrategyParams
+from ..strategy.screen_batch import passed_set
 from .costs import CostConfig, buy_cost, sell_cost
 from .models import Account, Position, Trade
 
@@ -42,64 +42,73 @@ class BacktestEngine:
         self.costs = costs or CostConfig()
         self.initial_cash = initial_cash
 
-    def run(self, data: pd.DataFrame, volume_ratios: dict[tuple[str, date], float] | None = None,
-            turnovers: dict[tuple[str, date], float] | None = None) -> BacktestResult:
+    def run(self, data: pd.DataFrame,
+            volume_ratios: dict[tuple[str, date], float] | None = None,
+            turnovers: dict[tuple[str, date], float] | None = None,
+            on_progress=None) -> BacktestResult:
         """运行回测。
 
         data: 全市场日线，含列 ts_code, trade_date, open, high, low, close（可含更多列）。
-        volume_ratios / turnovers: 可选，(code, day) -> 值；缺失则筛选器标记"数据不可得"。
+        volume_ratios / turnovers: 保留参数（当前筛选口径按"未验证、不否决"处理）。
+        on_progress: 可选回调 (done, total, message)，供上层实时显示进度。
         """
         if data.empty:
+            if on_progress:
+                on_progress(0, 0, "所选区间没有数据")
             return BacktestResult([], [], self.initial_cash, self.initial_cash)
 
-        volume_ratios = volume_ratios or {}
-        turnovers = turnovers or {}
         account = Account(self.initial_cash)
         data = data.copy()
         data["trade_date"] = pd.to_datetime(data["trade_date"]).dt.date
+
+        # 性能关键 1：筛选向量化，一次算出所有 (code, day) 是否通过。
+        # 旧实现对每票每天用完整历史做 rolling，是 O(天数²) 的主瓶颈。
+        if on_progress:
+            on_progress(0, 0, "正在批量计算选股信号…")
+        passed = passed_set(data, self.params)
+
         days = sorted(data["trade_date"].unique())
-        # 按 (code, day) 建索引，便于按日取数
         by_day: dict[date, pd.DataFrame] = {
             day: group for day, group in data.groupby("trade_date")
         }
-
+        total = len(days)
         equity_curve: list[DailyEquity] = []
 
-        for day in days:
+        # 性能关键 2：按日建 {code: bar} 索引，避免每天对持仓票做布尔扫描
+        for idx, day in enumerate(days, start=1):
             today = by_day[day]
-            # 截至当日的历史（按股票分组累积，防未来函数）
+            bars = {row.ts_code: row for row in today.itertuples(index=False)}
+
+            # 先处理持仓卖出（用当日 bar 的最高/最低/收盘价）
             for code, pos in list(account.positions.items()):
-                row = today[today["ts_code"] == code]
-                if row.empty:
+                bar = bars.get(code)
+                if bar is None:
                     continue
-                bar = row.iloc[0]
                 pos.hold_days += 1
-                exit_reason, exit_price = self._check_exit(pos, bar)
+                exit_reason, exit_price = self._check_exit(
+                    pos, pd.Series({"high": bar.high, "low": bar.low, "close": bar.close})
+                )
                 if exit_reason:
                     self._close_position(account, pos, exit_reason, exit_price, day)
 
-            # 买入：对当天所有股票做筛选（用截至当日的历史）
-            for code, today_rows in today.groupby("ts_code"):
-                if code in account.positions:
+            # 买入：直接查批量筛选结果，O(1)
+            for code, bar in bars.items():
+                if code in account.positions or (code, day) not in passed:
                     continue
-                hist = data[(data["ts_code"] == code) & (data["trade_date"] <= day)]
-                if hist.empty:
-                    continue
-                vr = volume_ratios.get((code, day))
-                tr = turnovers.get((code, day))
-                result: FilterResult = screen(code, day, hist, self.params, vr, tr)
-                if not result.passed:
-                    continue
-                close = float(today_rows.iloc[0]["close"])
+                close = float(bar.close)
                 if close <= 0:
                     continue
-                self._open_position(account, code, day, close, result)
+                self._open_position(account, code, day, close, None)
 
             # 记录当日权益：用收盘价给持仓估值
-            close_by_code = dict(zip(today["ts_code"], today["close"]))
-            prices = {code: float(close_by_code[code]) for code in account.positions
-                      if code in close_by_code}
+            prices = {code: float(bars[code].close) for code in account.positions
+                      if code in bars}
             equity_curve.append(DailyEquity(day, account.total_equity(prices)))
+
+            if on_progress and (idx % 20 == 0 or idx == total):
+                on_progress(idx, total,
+                            f"已模拟 {idx}/{total} 天，当前持仓 {len(account.positions)} 只，"
+                            f"已完成交易 {len(account.trades)} 笔")
 
         final = equity_curve[-1].equity if equity_curve else self.initial_cash
         return BacktestResult(equity_curve, account.trades, self.initial_cash, final)
@@ -126,8 +135,8 @@ class BacktestEngine:
         return close * (1 + self.costs.slippage_pct / 100.0)
 
     def _open_position(self, account: Account, code: str, day: date, close: float,
-                       result: FilterResult) -> None:
-        """开仓：按可用现金买最大整数手（100 股）。"""
+                       result=None) -> None:
+        """开仓：按可用现金买最大整数手（100 股）。result 保留兼容，不参与撮合。"""
         exec_price = self._buy_exec_price(close)
         if exec_price <= 0:
             return

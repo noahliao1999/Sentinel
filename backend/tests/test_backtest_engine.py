@@ -82,3 +82,103 @@ def test_end_to_end_runs_without_error():
     result = BacktestEngine().run(df)
     assert len(result.equity_curve) == 40
     assert result.final_equity > 0
+
+
+def _reference_run(data, params=None):
+    """旧版全表扫描实现，作为正确性参照（慢，仅测试用）。"""
+    from backend.app.core.strategy.filters import screen
+    from backend.app.core.backtest.models import Account
+    from backend.app.core.backtest.engine import DailyEquity
+
+    account = Account(1_000_000.0)
+    data = data.copy()
+    data["trade_date"] = pd.to_datetime(data["trade_date"]).dt.date
+    engine = BacktestEngine(params=params)
+    days = sorted(data["trade_date"].unique())
+    by_day = {day: group for day, group in data.groupby("trade_date")}
+    curve = []
+    for day in days:
+        today = by_day[day]
+        for code, pos in list(account.positions.items()):
+            row = today[today["ts_code"] == code]
+            if row.empty:
+                continue
+            bar = row.iloc[0]
+            pos.hold_days += 1
+            reason, price = engine._check_exit(pos, bar)
+            if reason:
+                engine._close_position(account, pos, reason, price, day)
+        for code, today_rows in today.groupby("ts_code"):
+            if code in account.positions:
+                continue
+            hist = data[(data["ts_code"] == code) & (data["trade_date"] <= day)]
+            if hist.empty:
+                continue
+            result = screen(code, day, hist, engine.params, None, None)
+            if not result.passed:
+                continue
+            close = float(today_rows.iloc[0]["close"])
+            if close <= 0:
+                continue
+            engine._open_position(account, code, day, close, result)
+        close_by_code = dict(zip(today["ts_code"], today["close"]))
+        prices = {c: float(close_by_code[c]) for c in account.positions if c in close_by_code}
+        curve.append(DailyEquity(day, account.total_equity(prices)))
+    return curve, account.trades
+
+
+def test_optimized_engine_matches_reference():
+    """优化版结果须与旧全表扫描版完全一致（曲线+交易明细）。"""
+    rows = []
+    start = date(2025, 1, 1)
+    # 两只票：一只先跌后涨（可入选），一只平稳（不入选）
+    for i in range(60):
+        d = date.fromordinal(start.toordinal() + i)
+        p1 = 20 - i * 0.25 if i < 40 else 10 + (i - 40) * 0.4
+        rows.append({"ts_code": "000001.SZ", "trade_date": d,
+                     "open": p1, "high": p1 + 0.3, "low": p1 - 0.3, "close": p1})
+        p2 = 10.0 + (i % 3) * 0.01
+        rows.append({"ts_code": "000002.SZ", "trade_date": d,
+                     "open": p2, "high": p2 + 0.05, "low": p2 - 0.05, "close": p2})
+    df = pd.DataFrame(rows)
+
+    ref_curve, ref_trades = _reference_run(df)
+    new = BacktestEngine().run(df)
+
+    assert [e.equity for e in new.equity_curve] == [e.equity for e in ref_curve]
+    assert [(t.ts_code, t.buy_date, t.sell_date, round(t.pnl, 6)) for t in new.trades] == \
+           [(t.ts_code, t.buy_date, t.sell_date, round(t.pnl, 6)) for t in ref_trades]
+
+
+
+def test_batch_screen_matches_single_screen():
+    """批量向量化筛选须与逐票 screen 通过集合一致。"""
+    from datetime import date as D
+    from backend.app.core.strategy.filters import screen
+    from backend.app.core.strategy.screen_batch import passed_set
+    import pandas as pd
+
+    rows = []
+    start = D(2025, 1, 1)
+    for code, shape in [("000001.SZ", "dip"), ("000002.SZ", "flat"), ("000003.SZ", "rise")]:
+        for i in range(70):
+            d = D.fromordinal(start.toordinal() + i)
+            if shape == "dip":
+                p = 20 - i * 0.3 if i < 40 else 10 + (i - 40) * 0.5
+            elif shape == "rise":
+                p = 10 + i * 0.2
+            else:
+                p = 10 + (i % 4) * 0.02
+            rows.append({"ts_code": code, "trade_date": d,
+                         "open": p, "high": p + 0.2, "low": p - 0.2, "close": p})
+    df = pd.DataFrame(rows)
+
+    batch = passed_set(df)
+    single = set()
+    for code, g in df.groupby("ts_code"):
+        g = g.sort_values("trade_date")
+        for i in range(len(g)):
+            hist = g.iloc[:i + 1]
+            if screen(code, g.iloc[i]["trade_date"], hist, __import__("backend.app.core.strategy.params", fromlist=["StrategyParams"]).StrategyParams()).passed:
+                single.add((code, g.iloc[i]["trade_date"]))
+    assert batch == single, f"差异: batch-only={batch-single}, single-only={single-batch}"
