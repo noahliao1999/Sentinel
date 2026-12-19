@@ -19,14 +19,16 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. 启动（项目根目录执行）
+# 2. 启动（项目根目录执行；若提示找不到 fastapi，用 .venv/bin/uvicorn）
 uvicorn backend.app.main:app --reload --port 8000
 
 # 3. 浏览器打开
 # http://localhost:8000
 ```
 
-在网页里：填 Token → 选年限拉数据 → 定策略 → 跑回测 → 看结果。接口文档在 `http://localhost:8000/docs`。
+在网页里：填 Token → 选年限拉数据 → 定策略 → 跑回测 → 看结果。跑回测时会显示实时进度和日志（加载数据 → 批量选股 → 逐日撮合到第几天），一年全市场数据约 10 秒完成。接口文档在 `http://localhost:8000/docs`。
+
+回测用异步接口：`POST /api/v1/backtest/start` 提交任务，`GET /api/v1/backtest/status/{id}` 看进度/日志，`GET /api/v1/backtest/report/{id}` 取报告；`POST /api/v1/backtest/run` 保留为同步调用。
 
 也可以只用命令行拉数据：
 
