@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
+import 'leaders_market_view.dart';
 import 'leaders_models.dart';
 import 'leaders_store.dart';
 
@@ -19,6 +21,12 @@ class _LeadersPageState extends State<LeadersPage> {
   late final LeadersStore _leaders;
   final _search = TextEditingController();
   String _sector = '全部';
+  int _tab = 0; // 0=真实数据 1=我的记录
+
+  String get _baseUrl {
+    final url = widget.store.readString('server.baseUrl') ?? '';
+    return url.trim().isEmpty ? ApiClient.defaultBaseUrl : url;
+  }
 
   @override
   void initState() {
@@ -74,84 +82,109 @@ class _LeadersPageState extends State<LeadersPage> {
         children: [
           const PageHeader(
             title: '板块龙头',
-            description: '记录板块里的领涨个股与入选理由，可加入关注。',
+            description: '真实数据由本地日线与行业分类计算得出；也可自己记录关注标的。',
           ),
-          if (_leaders.hasDemo)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: NoticeBanner(
-                  text: '当前含内置示例数据（非实时行情）。后端提供龙头接口后按数据契约替换；示例可一键清空。'),
-            ),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              SizedBox(
-                  width: 150,
-                  child: StatTile(
-                      label: '板块数',
-                      value: '${items.map((e) => e.sector).toSet().length}')),
-              SizedBox(
-                  width: 150,
-                  child: StatTile(label: '龙头数', value: '${items.length}')),
-              SizedBox(
-                  width: 150,
-                  child: StatTile(
-                      label: '已关注',
-                      value: '${items.where((e) => e.watched).length}',
-                      color: AppColors.up)),
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(
+                  value: 0,
+                  label: Text('真实数据'),
+                  icon: Icon(Icons.insights_outlined)),
+              ButtonSegment(
+                  value: 1,
+                  label: Text('我的记录'),
+                  icon: Icon(Icons.edit_note_outlined)),
             ],
+            selected: {_tab},
+            onSelectionChanged: (v) => setState(() => _tab = v.first),
           ),
           const SizedBox(height: 16),
-          SectionCard(
-            title: '龙头清单',
-            subtitle: '数据保存在本机，无需登录',
-            action: FilledButton.icon(
-              onPressed: () => _openForm(),
-              icon: const Icon(Icons.add, size: 16),
-              label: const Text('新增'),
-            ),
-            children: [
-              TextField(
-                controller: _search,
-                decoration: const InputDecoration(
-                    labelText: '搜索代码 / 名称 / 理由',
-                    prefixIcon: Icon(Icons.search)),
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: sectors
-                    .map((s) => ChoiceChip(
-                          label: Text(s),
-                          selected: _sector == s,
-                          onSelected: (_) => setState(() => _sector = s),
-                        ))
-                    .toList(),
-              ),
-              const SizedBox(height: 12),
-              if (_filtered.isEmpty)
-                const EmptyHint(text: '没有符合条件的记录')
-              else
-                ..._filtered.map((item) => _card(item)),
-              if (_leaders.hasDemo)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () async {
-                      await _leaders.clearDemo();
-                      if (mounted) setState(() {});
-                    },
-                    icon: const Icon(Icons.delete_sweep_outlined, size: 16),
-                    label: const Text('清空示例数据'),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 24),
+          if (_tab == 0)
+            LeadersMarketView(baseUrl: _baseUrl)
+          else
+            _buildLocalView(items, sectors),
         ],
       ),
+    );
+  }
+
+  Widget _buildLocalView(List<LeaderItem> items, List<String> sectors) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_leaders.hasDemo)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: NoticeBanner(text: '当前含内置示例数据（非实时行情），可一键清空。'),
+          ),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            SizedBox(
+                width: 150,
+                child: StatTile(
+                    label: '板块数',
+                    value: '${items.map((e) => e.sector).toSet().length}')),
+            SizedBox(
+                width: 150,
+                child: StatTile(label: '龙头数', value: '${items.length}')),
+            SizedBox(
+                width: 150,
+                child: StatTile(
+                    label: '已关注',
+                    value: '${items.where((e) => e.watched).length}',
+                    color: AppColors.up)),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SectionCard(
+          title: '龙头清单',
+          subtitle: '数据保存在本机，无需登录',
+          action: FilledButton.icon(
+            onPressed: () => _openForm(),
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('新增'),
+          ),
+          children: [
+            TextField(
+              controller: _search,
+              decoration: const InputDecoration(
+                  labelText: '搜索代码 / 名称 / 理由', prefixIcon: Icon(Icons.search)),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: sectors
+                  .map((s) => ChoiceChip(
+                        label: Text(s),
+                        selected: _sector == s,
+                        onSelected: (_) => setState(() => _sector = s),
+                      ))
+                  .toList(),
+            ),
+            const SizedBox(height: 12),
+            if (_filtered.isEmpty)
+              const EmptyHint(text: '没有符合条件的记录')
+            else
+              ..._filtered.map((item) => _card(item)),
+            if (_leaders.hasDemo)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () async {
+                    await _leaders.clearDemo();
+                    if (mounted) setState(() {});
+                  },
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                  label: const Text('清空示例数据'),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 24),
+      ],
     );
   }
 
@@ -179,9 +212,7 @@ class _LeadersPageState extends State<LeadersPage> {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-                StatusChip(
-                    label: item.sector,
-                    color: AppColors.primary),
+                StatusChip(label: item.sector, color: AppColors.primary),
                 if (item.isDemo) ...[
                   const SizedBox(width: 6),
                   const StatusChip(label: '示例', color: AppColors.muted),
@@ -191,7 +222,8 @@ class _LeadersPageState extends State<LeadersPage> {
                   '${item.changePct >= 0 ? '+' : ''}${item.changePct.toStringAsFixed(2)}%',
                   style: TextStyle(
                       fontWeight: FontWeight.w700,
-                      color: item.changePct >= 0 ? AppColors.up : AppColors.down),
+                      color:
+                          item.changePct >= 0 ? AppColors.up : AppColors.down),
                 ),
               ],
             ),
@@ -212,8 +244,7 @@ class _LeadersPageState extends State<LeadersPage> {
                     await _leaders.toggleWatch(item.id);
                     if (mounted) setState(() {});
                   },
-                  icon: Icon(
-                      item.watched ? Icons.star : Icons.star_border,
+                  icon: Icon(item.watched ? Icons.star : Icons.star_border,
                       size: 16),
                   label: Text(item.watched ? '取消关注' : '加入关注'),
                 ),
@@ -285,13 +316,12 @@ class _LeaderFormSheetState extends State<LeaderFormSheet> {
     if (_code.text.trim().isEmpty ||
         _name.text.trim().isEmpty ||
         _sector.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('代码、名称、板块不能为空')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('代码、名称、板块不能为空')));
       return;
     }
     Navigator.of(context).pop(LeaderItem(
-      id: widget.item?.id ??
-          DateTime.now().microsecondsSinceEpoch.toString(),
+      id: widget.item?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
       code: _code.text.trim(),
       name: _name.text.trim(),
       sector: _sector.text.trim(),

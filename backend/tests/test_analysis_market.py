@@ -4,8 +4,12 @@ from datetime import date
 from unittest.mock import patch
 
 import pandas as pd
+from fastapi.testclient import TestClient
 
 from backend.app.core.analysis import market
+from backend.app.main import app
+
+client = TestClient(app)
 
 
 def frame_for(day: date, rows: list[dict]) -> pd.DataFrame:
@@ -94,3 +98,14 @@ def test_leaders_list_groups_by_industry():
     bank = next(s for s in result["sectors"] if s["industry"] == "银行")
     assert bank["leader"]["ts_code"] == "000001.SZ"
     assert bank["avg_pct_chg"] == 5.0
+
+
+def test_api_defaults_to_latest_day():
+    """不传 day 时应回退到最近数据日，不再报 NameError。"""
+    with patch("backend.app.api.v1.analysis._latest_data_day", return_value=date(2026, 12, 18)), \
+         patch.object(market, "limitup_list", return_value={"date": "2026-12-18", "count": 0, "items": [], "note": ""}), \
+         patch.object(market, "leaders_list", return_value={"date": "2026-12-18", "count": 0, "sectors": [], "note": ""}):
+        r1 = client.get("/api/v1/analysis/market/limitup")
+        r2 = client.get("/api/v1/analysis/market/leaders")
+    assert r1.status_code == 200 and r1.json()["date"] == "2026-12-18"
+    assert r2.status_code == 200 and r2.json()["date"] == "2026-12-18"

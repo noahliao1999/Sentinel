@@ -14,10 +14,18 @@ from ...services.token_store import load_token
 router = APIRouter(prefix="/analysis", tags=["分析"])
 
 
+def _latest_data_day() -> date | None:
+    """本地最近一个有数据的交易日；无数据返回 None。"""
+    days = market.available_trading_days()
+    return date.fromisoformat(days[-1]) if days else None
+
+
 @router.get("/market/leaders")
 def market_leaders(day: date | None = None, limit: int = 40):
     """某日板块龙头（按行业聚合，取行业内涨幅居前个股）。默认最近数据日。"""
     target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
     try:
         return market.leaders_list(target, limit=limit)
     except Exception as e:
@@ -28,6 +36,8 @@ def market_leaders(day: date | None = None, limit: int = 40):
 def market_limitup(day: date | None = None, limit: int = 60):
     """某日涨停/连板列表。默认最近数据日。"""
     target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
     try:
         return market.limitup_list(target, limit=limit)
     except Exception as e:

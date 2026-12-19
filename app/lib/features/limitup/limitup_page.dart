@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
+import 'limitup_market_view.dart';
 import 'limitup_models.dart';
 import 'limitup_store.dart';
 
@@ -18,6 +20,12 @@ class LimitUpPage extends StatefulWidget {
 class _LimitUpPageState extends State<LimitUpPage> {
   late final LimitUpStore _store;
   String _statusFilter = '全部';
+  int _tab = 0; // 0=真实数据 1=我的观察池
+
+  String get _baseUrl {
+    final url = widget.store.readString('server.baseUrl') ?? '';
+    return url.trim().isEmpty ? ApiClient.defaultBaseUrl : url;
+  }
 
   @override
   void initState() {
@@ -72,87 +80,113 @@ class _LimitUpPageState extends State<LimitUpPage> {
         children: [
           const PageHeader(
             title: '打板观察池',
-            description: '记录涨停候选、连板高度与自己的计划价位，状态由人工确认。',
+            description: '真实涨停/连板数据由本地日线计算；也可记录自己的候选与计划价位。',
           ),
-          const Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: NoticeBanner(
-                text: '打板风险高。这里只做记录与提醒，不自动交易、不构成投资建议。'),
-          ),
-          if (_store.hasDemo)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: NoticeBanner(text: '当前含内置示例数据（非实时行情），可一键清空。'),
-            ),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              SizedBox(
-                  width: 150,
-                  child: StatTile(label: '候选总数', value: '${items.length}')),
-              SizedBox(
-                  width: 150,
-                  child: StatTile(
-                      label: '观察中',
-                      value: '${items.where((e) => e.status == '观察中').length}',
-                      color: AppColors.warn)),
-              SizedBox(
-                  width: 150,
-                  child: StatTile(
-                      label: '已封板',
-                      value: '${items.where((e) => e.status == '已封板').length}',
-                      color: AppColors.up)),
-              SizedBox(
-                  width: 150,
-                  child: StatTile(
-                      label: '已买入',
-                      value: '${items.where((e) => e.status == '已买入').length}',
-                      color: AppColors.primary)),
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(
+                  value: 0,
+                  label: Text('真实数据'),
+                  icon: Icon(Icons.insights_outlined)),
+              ButtonSegment(
+                  value: 1,
+                  label: Text('我的观察池'),
+                  icon: Icon(Icons.edit_note_outlined)),
             ],
+            selected: {_tab},
+            onSelectionChanged: (v) => setState(() => _tab = v.first),
           ),
           const SizedBox(height: 16),
-          SectionCard(
-            title: '观察清单',
-            subtitle: '计划仓位仅为记录，实际下单请自行决策',
-            action: FilledButton.icon(
-              onPressed: () => _openForm(),
-              icon: const Icon(Icons.add, size: 16),
-              label: const Text('新增'),
-            ),
-            children: [
-              Wrap(
-                spacing: 8,
-                children: ['全部', ...limitUpStatuses]
-                    .map((s) => ChoiceChip(
-                          label: Text(s),
-                          selected: _statusFilter == s,
-                          onSelected: (_) => setState(() => _statusFilter = s),
-                        ))
-                    .toList(),
-              ),
-              const SizedBox(height: 12),
-              if (_filtered.isEmpty)
-                const EmptyHint(text: '没有符合条件的记录')
-              else
-                ..._filtered.map((item) => _card(item)),
-              if (_store.hasDemo)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () async {
-                      await _store.clearDemo();
-                      if (mounted) setState(() {});
-                    },
-                    icon: const Icon(Icons.delete_sweep_outlined, size: 16),
-                    label: const Text('清空示例数据'),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 24),
+          if (_tab == 0)
+            LimitUpMarketView(baseUrl: _baseUrl)
+          else
+            _buildLocalView(items),
         ],
       ),
+    );
+  }
+
+  Widget _buildLocalView(List<LimitUpItem> items) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: NoticeBanner(text: '打板风险高。这里只做记录与提醒，不自动交易、不构成投资建议。'),
+        ),
+        if (_store.hasDemo)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: NoticeBanner(text: '当前含内置示例数据（非实时行情），可一键清空。'),
+          ),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            SizedBox(
+                width: 150,
+                child: StatTile(label: '候选总数', value: '${items.length}')),
+            SizedBox(
+                width: 150,
+                child: StatTile(
+                    label: '观察中',
+                    value: '${items.where((e) => e.status == '观察中').length}',
+                    color: AppColors.warn)),
+            SizedBox(
+                width: 150,
+                child: StatTile(
+                    label: '已封板',
+                    value: '${items.where((e) => e.status == '已封板').length}',
+                    color: AppColors.up)),
+            SizedBox(
+                width: 150,
+                child: StatTile(
+                    label: '已买入',
+                    value: '${items.where((e) => e.status == '已买入').length}',
+                    color: AppColors.primary)),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SectionCard(
+          title: '观察清单',
+          subtitle: '计划仓位仅为记录，实际下单请自行决策',
+          action: FilledButton.icon(
+            onPressed: () => _openForm(),
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('新增'),
+          ),
+          children: [
+            Wrap(
+              spacing: 8,
+              children: ['全部', ...limitUpStatuses]
+                  .map((s) => ChoiceChip(
+                        label: Text(s),
+                        selected: _statusFilter == s,
+                        onSelected: (_) => setState(() => _statusFilter = s),
+                      ))
+                  .toList(),
+            ),
+            const SizedBox(height: 12),
+            if (_filtered.isEmpty)
+              const EmptyHint(text: '没有符合条件的记录')
+            else
+              ..._filtered.map((item) => _card(item)),
+            if (_store.hasDemo)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () async {
+                    await _store.clearDemo();
+                    if (mounted) setState(() {});
+                  },
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                  label: const Text('清空示例数据'),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 24),
+      ],
     );
   }
 
@@ -188,8 +222,8 @@ class _LimitUpPageState extends State<LimitUpPage> {
                     await _store.setStatus(item.id, value);
                     if (mounted) setState(() {});
                   },
-                  style: TextStyle(
-                      fontSize: 12, color: _statusColor(item.status)),
+                  style:
+                      TextStyle(fontSize: 12, color: _statusColor(item.status)),
                   underline: const SizedBox(),
                 ),
               ],
