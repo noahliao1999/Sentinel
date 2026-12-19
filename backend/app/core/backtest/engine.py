@@ -45,12 +45,14 @@ class BacktestEngine:
     def run(self, data: pd.DataFrame,
             volume_ratios: dict[tuple[str, date], float] | None = None,
             turnovers: dict[tuple[str, date], float] | None = None,
-            on_progress=None) -> BacktestResult:
+            on_progress=None,
+            passed: set[tuple[str, date]] | None = None) -> BacktestResult:
         """运行回测。
 
         data: 全市场日线，含列 ts_code, trade_date, open, high, low, close（可含更多列）。
         volume_ratios / turnovers: 保留参数（当前筛选口径按"未验证、不否决"处理）。
         on_progress: 可选回调 (done, total, message)，供上层实时显示进度。
+        passed: 可选，预先算好的通过集合。参数寻优时同一批选股参数可复用，避免重复计算。
         """
         if data.empty:
             if on_progress:
@@ -63,9 +65,10 @@ class BacktestEngine:
 
         # 性能关键 1：筛选向量化，一次算出所有 (code, day) 是否通过。
         # 旧实现对每票每天用完整历史做 rolling，是 O(天数²) 的主瓶颈。
-        if on_progress:
-            on_progress(0, 0, "正在批量计算选股信号…")
-        passed = passed_set(data, self.params)
+        if passed is None:
+            if on_progress:
+                on_progress(0, 0, "正在批量计算选股信号…")
+            passed = passed_set(data, self.params)
 
         days = sorted(data["trade_date"].unique())
         by_day: dict[date, pd.DataFrame] = {

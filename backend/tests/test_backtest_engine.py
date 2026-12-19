@@ -182,3 +182,22 @@ def test_batch_screen_matches_single_screen():
             if screen(code, g.iloc[i]["trade_date"], hist, __import__("backend.app.core.strategy.params", fromlist=["StrategyParams"]).StrategyParams()).passed:
                 single.add((code, g.iloc[i]["trade_date"]))
     assert batch == single, f"差异: batch-only={batch-single}, single-only={single-batch}"
+
+
+def test_precomputed_passed_set_used():
+    """传入预计算信号时不再重算筛选，结果应与自动计算一致。"""
+    from datetime import date as D
+    from backend.app.core.strategy.screen_batch import passed_set
+
+    rows = []
+    start = D(2025, 1, 1)
+    for i in range(60):
+        d = D.fromordinal(start.toordinal() + i)
+        p = 20 - i * 0.3 if i < 40 else 10 + (i - 40) * 0.5
+        rows.append({"ts_code": "000001.SZ", "trade_date": d,
+                     "open": p, "high": p + 0.2, "low": p - 0.2, "close": p})
+    df = pd.DataFrame(rows)
+    engine = BacktestEngine()
+    auto = engine.run(df)
+    manual = engine.run(df, passed=passed_set(df, engine.params))
+    assert [e.equity for e in auto.equity_curve] == [e.equity for e in manual.equity_curve]
