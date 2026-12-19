@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'core/app_theme.dart';
 import 'core/local_store.dart';
+import 'features/funds/funds_page.dart';
 import 'features/leaders/leaders_page.dart';
 import 'features/limitup/limitup_page.dart';
 import 'features/quant/quant_page.dart';
@@ -110,34 +111,12 @@ class _SentinelAppState extends State<SentinelApp> {
                   QuantPage(store: widget.store),
                   LeadersPage(store: widget.store),
                   LimitUpPage(store: widget.store),
-                  const _SoonPage(title: '资金管理'),
+                  FundsPage(store: widget.store),
                 ],
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// 迭代过程中的占位页，模块完成后逐个替换。
-class _SoonPage extends StatelessWidget {
-  const _SoonPage({required this.title});
-
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.construction_outlined, size: 40, color: AppColors.muted),
-          const SizedBox(height: 12),
-          Text('$title 模块开发中',
-              style: const TextStyle(fontSize: 16, color: AppColors.muted)),
-        ],
       ),
     );
   }
