@@ -168,7 +168,8 @@ def main():
               "不应靠继续调数字硬凑收益。", flush=True)
 
     # 3. 保存完整结果，便于复查（output/ 已被 gitignore）
-    OUT_DIR.mkdir(exist_ok=True)
+    if not OUT_DIR.exists():
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
     out = OUT_DIR / f"tune_{date.today():%Y%m%d}.csv"
     with out.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
