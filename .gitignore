@@ -14,7 +14,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+/lib/
 lib64/
 parts/
 sdist/
@@ -228,3 +228,6 @@ output/
 *.parquet
 *.pkl
 .workbuddy/
+
+# Flutter Windows 运行器需要该清单，不能被上面的 PyInstaller *.manifest 规则误伤
+!app/windows/runner/runner.exe.manifest

@@ -1,0 +1,412 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../core/api_client.dart';
+import '../../core/app_theme.dart';
+import '../../core/local_store.dart';
+import '../../core/ui.dart';
+import 'quant_models.dart';
+import 'quant_repository.dart';
+import 'report_page.dart';
+
+class QuantPage extends StatefulWidget {
+  const QuantPage({super.key, required this.store});
+
+  final LocalStore store;
+
+  @override
+  State<QuantPage> createState() => _QuantPageState();
+}
+
+class _QuantPageState extends State<QuantPage> {
+  late final ApiClient _api;
+  late final QuantRepository _repo;
+
+  final _baseUrlController = TextEditingController();
+  final _tokenController = TextEditingController();
+  final _startController = TextEditingController();
+  final _endController = TextEditingController();
+  final Map<StrategyField, TextEditingController> _fieldControllers = {};
+
+  List<int> _availableYears = [];
+  List<StrategyGroup> _groups = [];
+  int _years = 1;
+
+  String? _error;
+  String _message = '';
+  bool _busy = false;
+  String? _pullTaskId;
+  String? _backtestTaskId;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _api = ApiClient(
+        baseUrl: widget.store.readString('server.baseUrl') ??
+            ApiClient.defaultBaseUrl);
+    _repo = QuantRepository(_api);
+    _baseUrlController.text = _api.baseUrl;
+    final now = DateTime.now();
+    _startController.text = _date(now.subtract(const Duration(days: 365)));
+    _endController.text = _date(now);
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _baseUrlController.dispose();
+    _tokenController.dispose();
+    _startController.dispose();
+    _endController.dispose();
+    for (final controller in _fieldControllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  String _date(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _load() async {
+    setState(() => _busy = true);
+    final errors = <String>[];
+    try {
+      final token = await _repo.getToken();
+      _tokenController.text = token;
+    } catch (e) {
+      errors.add('Token：$e');
+    }
+    try {
+      _availableYears = await _repo.dataStatus();
+    } catch (e) {
+      errors.add('数据状态：$e');
+    }
+    try {
+      _groups = await _repo.strategyParams();
+    } catch (e) {
+      errors.add('策略参数：$e');
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = errors.isEmpty ? null : errors.join('\n');
+      if (errors.isEmpty) _message = '已连接服务，可以开始回测。';
+    });
+  }
+
+  Future<void> _run(Future<void> Function() action, {String? okMessage}) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await action();
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        if (okMessage != null) _message = okMessage;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  Future<void> _saveServer() async {
+    final url = _baseUrlController.text.trim();
+    if (url.isEmpty) return;
+    await widget.store.writeString('server.baseUrl', url);
+    setState(() {
+      _api.baseUrl = url;
+      _message = '服务地址已更新：$url';
+    });
+    await _load();
+  }
+
+  Future<void> _saveToken() => _run(
+        () => _repo.saveToken(_tokenController.text.trim()),
+        okMessage: 'Token 已保存在运行服务的这台电脑上。',
+      );
+
+  Future<void> _clearToken() => _run(() async {
+        await _repo.clearToken();
+        _tokenController.clear();
+      }, okMessage: '已清除本机 Token。');
+
+  Future<void> _pull() {
+    final token = _tokenController.text.trim();
+    if (token.isEmpty) {
+      setState(() => _error = '请先填写 Tushare Token');
+      return Future.value();
+    }
+    return _run(() async {
+      _pullTaskId = await _repo.startPull(token: token, years: _years);
+      _message = '数据拉取任务已提交，正在后台执行…';
+    });
+  }
+
+  Future<void> _startBacktest() {
+    if (_groups.isEmpty) {
+      setState(() => _error = '策略参数未加载，请先检查服务连接');
+      return Future.value();
+    }
+    final start = _startController.text.trim();
+    final end = _endController.text.trim();
+    return _run(() async {
+      _backtestTaskId = await _repo.startBacktest(
+        start: start,
+        end: end,
+        params: buildParams(_groups),
+      );
+      _message = '回测任务已提交，正在逐日模拟…';
+    });
+  }
+
+  void _poll() {
+    if (_pullTaskId != null) {
+      _repo.pullStatus(_pullTaskId!).then((status) {
+        if (!mounted) return;
+        final s = status['status']?.toString();
+        if (s == 'done' || s == 'error') {
+          _pullTaskId = null;
+          _message = status['message']?.toString() ?? '拉取结束';
+          if (s == 'error') _error = status['error']?.toString();
+          _loadDataStatus();
+        } else if (s == 'running') {
+          setState(() =>
+              _message = '拉取中 ${status['done']}/${status['total']} · ${status['message']}');
+        }
+      }).catchError((e) {
+        if (mounted) setState(() => _error = e.toString());
+      });
+    }
+    if (_backtestTaskId != null) {
+      _repo.backtestStatus(_backtestTaskId!).then((status) async {
+        final s = status['status']?.toString();
+        if (s == 'done') {
+          final id = _backtestTaskId!;
+          _backtestTaskId = null;
+          final report = await _repo.backtestReport(id);
+          if (!mounted) return;
+          Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => ReportPage(report: report)));
+        } else if (s == 'error') {
+          _backtestTaskId = null;
+          if (!mounted) return;
+          setState(() {
+            _error = status['error']?.toString() ?? '回测失败';
+            _message = '';
+          });
+        } else if (s == 'running' && mounted) {
+          setState(() => _message =
+              '回测中 ${status['done']}/${status['total']} · ${status['message']}');
+        }
+      }).catchError((e) {
+        if (mounted) setState(() => _error = e.toString());
+      });
+    }
+  }
+
+  Future<void> _loadDataStatus() async {
+    try {
+      final years = await _repo.dataStatus();
+      if (mounted) setState(() => _availableYears = years);
+    } catch (_) {
+      // 拉取完成后的刷新失败不影响主流程
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const PageHeader(
+            title: '量化回测',
+            description: '复用 H5 同一套后端接口。系统只做筛选与验证，买卖由你决定。',
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: NoticeBanner(text: _error!, color: AppColors.up),
+            ),
+          if (_message.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: NoticeBanner(
+                text: _message,
+                color: AppColors.down,
+              ),
+            ),
+          SectionCard(
+            title: '① 服务与 Token',
+            subtitle: '桌面端默认连接本机 8002 端口，Token 只保存在这台电脑',
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _baseUrlController,
+                      decoration: const InputDecoration(labelText: '服务地址'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton(
+                      onPressed: _busy ? null : _saveServer,
+                      child: const Text('应用地址')),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _tokenController,
+                obscureText: true,
+                decoration: const InputDecoration(
+                    labelText: 'Tushare Token', helperText: '只用于拉数据，不会上传'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  FilledButton(
+                      onPressed: _busy ? null : _saveToken,
+                      child: const Text('保存 Token')),
+                  const SizedBox(width: 10),
+                  TextButton(
+                      onPressed: _busy ? null : _clearToken,
+                      child: const Text('清除')),
+                  const Spacer(),
+                  TextButton(onPressed: _load, child: const Text('重新连接')),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          SectionCard(
+            title: '② 拉取历史数据',
+            subtitle: _availableYears.isEmpty
+                ? '本机还没有日线数据'
+                : '已有年份：${_availableYears.join('、')}',
+            children: [
+              Wrap(
+                spacing: 10,
+                children: [1, 3, 5, 10].map((year) {
+                  return ChoiceChip(
+                    label: Text('$year 年'),
+                    selected: _years == year,
+                    onSelected: (_) => setState(() => _years = year),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  onPressed: _busy || _pullTaskId != null ? null : _pull,
+                  icon: const Icon(Icons.download),
+                  label: const Text('开始拉取'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          SectionCard(
+            title: '③ 策略参数',
+            subtitle: '每项都配了大白话说明，只改数字即可；默认值来自需求文档',
+            children: _groups.isEmpty
+                ? const [EmptyHint(text: '尚未加载参数，请先确认服务地址')]
+                : [
+                    ..._groups.expand((group) => [
+                          Text(group.name,
+                              style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.primary)),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 14,
+                            runSpacing: 12,
+                            children: group.fields
+                                .map((f) => _fieldInput(f))
+                                .toList(),
+                          ),
+                          const SizedBox(height: 16),
+                        ]),
+                  ],
+          ),
+          const SizedBox(height: 16),
+          SectionCard(
+            title: '④ 运行回测',
+            subtitle: '用历史数据逐日模拟，先看能不能赚钱，再考虑实盘',
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _startController,
+                      decoration: const InputDecoration(labelText: '开始日期'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _endController,
+                      decoration: const InputDecoration(labelText: '结束日期'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  onPressed: _busy || _backtestTaskId != null ? null : _startBacktest,
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('开始回测'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  Widget _fieldInput(StrategyField field) {
+    if (field.type == 'bool') {
+      return SizedBox(
+        width: 280,
+        child: SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text(field.label, style: const TextStyle(fontSize: 12)),
+          value: field.value == true,
+          onChanged: (v) => setState(() => field.value = v),
+        ),
+      );
+    }
+    final controller = _fieldControllers.putIfAbsent(
+        field, () => TextEditingController(text: '${field.value}'));
+    return SizedBox(
+      width: 280,
+      child: TextField(
+        controller: controller,
+        decoration: InputDecoration(labelText: field.label),
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        onChanged: (v) {
+          final n = double.tryParse(v);
+          if (n != null) field.value = field.type == 'int' ? n.toInt() : n;
+        },
+      ),
+    );
+  }
+}
