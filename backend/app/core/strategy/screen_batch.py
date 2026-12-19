@@ -10,6 +10,7 @@ from datetime import date
 
 import pandas as pd
 
+from ..backtest.adjust import with_adjusted
 from .params import StrategyParams
 
 
@@ -17,19 +18,20 @@ def passed_set(data: pd.DataFrame, params: StrategyParams | None = None) -> set[
     """返回所有通过筛选的 (股票代码, 交易日) 集合。
 
     数据不可得的量比/换手率按"未验证、不否决"处理，与 filters.screen 一致。
+    指标一律用复权价（with_adjusted）计算，避免除权跳空制造假信号。
     """
     params = params or StrategyParams()
     result: set[tuple[str, date]] = set()
     if data.empty:
         return result
 
-    d = data.copy()
+    d = with_adjusted(data)
     d["trade_date"] = pd.to_datetime(d["trade_date"]).dt.date
 
     for code, g in d.groupby("ts_code", sort=False):
-        g = g.sort_values("trade_date")
-        close = g["close"].astype(float)
-        high = g["high"].astype(float)
+        g = g.sort_values("trade_date", kind="mergesort")
+        close = g["adj_close"].astype(float)
+        high = g["adj_high"].astype(float)
 
         # 均线窗口由参数决定，窗口不足不通过（与 screen 的 min_periods 一致）
         ma_window = params.trend.ma_window

@@ -23,6 +23,7 @@ from datetime import date
 
 import pandas as pd
 
+from ..backtest.adjust import with_adjusted
 from ..backtest.costs import CostConfig, buy_cost, sell_cost
 from ..strategy.params import StrategyParams
 from ..strategy.screen_batch import passed_set
@@ -81,7 +82,8 @@ def analyze(data: pd.DataFrame, target_day: date,
     if data.empty:
         return SignalOddsResult(target_day, target_day, target_day, MIN_SAMPLES, [])
 
-    d = data.copy()
+    # 复权价模拟：避免除权跳空误触止损；收益率口径不受价格缩放影响
+    d = with_adjusted(data)
     d["trade_date"] = pd.to_datetime(d["trade_date"]).dt.date
 
     # 同一套信号口径：一次算出所有 (code, day) 是否通过筛选
@@ -108,10 +110,10 @@ def analyze(data: pd.DataFrame, target_day: date,
         g = g.sort_values("trade_date")
         days = g["trade_date"].tolist()
         pos = {day: i for i, day in enumerate(days)}
-        open_ = g["open"].to_numpy(dtype=float)
-        high = g["high"].to_numpy(dtype=float)
-        low = g["low"].to_numpy(dtype=float)
-        close = g["close"].to_numpy(dtype=float)
+        open_ = g["adj_open"].to_numpy(dtype=float)
+        high = g["adj_high"].to_numpy(dtype=float)
+        low = g["adj_low"].to_numpy(dtype=float)
+        close = g["adj_close"].to_numpy(dtype=float)
         outcomes: list[Outcome] = []
         for sig_day in sorted(signals_by_code.get(code, [])):
             i = pos.get(sig_day)

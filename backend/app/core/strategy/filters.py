@@ -16,6 +16,7 @@ from .indicators import (
     deviation_pct, drawdown_from_high, ma, recent_gain_pct,
     resistance_high, support_low,
 )
+from ..backtest.adjust import with_adjusted
 from .params import StrategyParams
 
 
@@ -67,10 +68,15 @@ def screen(ts_code: str, day: date, history: pd.DataFrame, params: StrategyParam
     volume_ratio / turnover_pct 为可选当日指标；None 表示数据不可得。
     """
     stages: list[StageResult] = []
-    close = history["close"]
-    high = history["high"]
-    low = history["low"]
+    # 指标用复权价算，避免除权跳空误判；支撑/压力最后换算回"今日价位"
+    hist = with_adjusted(history)
+    close = hist["adj_close"]
+    high = hist["adj_high"]
+    low = hist["adj_low"]
     last_close = float(close.iloc[-1])
+    factor_last = float(hist["adj_factor"].iloc[-1]) if "adj_factor" in hist else 1.0
+    if not factor_last or factor_last <= 0:
+        factor_last = 1.0
 
     # 一、大方向
     ma_line = ma(close, params.trend.ma_window)
@@ -114,8 +120,10 @@ def screen(ts_code: str, day: date, history: pd.DataFrame, params: StrategyParam
     ))
 
     # 四、买卖价位（支撑/压力供回测用，本身不作为否决条件）
-    support = support_low(low, params.price.support_window)
-    resistance = resistance_high(high, params.price.resistance_window)
+    support_adj = support_low(low, params.price.support_window)
+    resistance_adj = resistance_high(high, params.price.resistance_window)
+    support = support_adj / factor_last if support_adj else 0.0
+    resistance = resistance_adj / factor_last if resistance_adj else 0.0
     stages.append(StageResult("买卖价位", True, "已算好支撑位和压力位"))
 
     # 五、风控参数只用于卖出，不作为买入筛选条件

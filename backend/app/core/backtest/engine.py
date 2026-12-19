@@ -6,6 +6,8 @@
 - 触发价成交，卖出价再扣滑点；买入按收盘价成交并加滑点。
 - 最多持有 max_hold_days 个交易日，到期按收盘价卖出。
 - 只用截至当日的日线数据，不引用未来信息。
+- 价格统一用复权价（见 adjust.with_adjusted）：除权除息跳空不会误触止损，
+  报告的成交价/资金为复权口径（等同分红再投资），收益率与权益曲线正确。
 """
 
 from dataclasses import dataclass
@@ -15,6 +17,7 @@ import pandas as pd
 
 from ..strategy.params import StrategyParams
 from ..strategy.screen_batch import passed_set
+from .adjust import with_adjusted
 from .costs import CostConfig, buy_cost, sell_cost
 from .models import Account, Position, Trade
 
@@ -64,7 +67,12 @@ class BacktestEngine:
             return BacktestResult([], [], self.initial_cash, self.initial_cash)
 
         account = Account(self.initial_cash)
-        data = data.copy()
+        # 全程在复权空间撮合：除权除息日价格连续，止盈止损/回撤/权益曲线
+        # 都按"总收益（分红再投资）"口径计算；原始未复权价不再参与判断。
+        data = with_adjusted(data)
+        for _col in ("open", "high", "low", "close"):
+            if f"adj_{_col}" in data.columns:
+                data[_col] = data[f"adj_{_col}"].astype(float)
         data["trade_date"] = pd.to_datetime(data["trade_date"]).dt.date
 
         # 性能关键 1：筛选向量化，一次算出所有 (code, day) 是否通过。
