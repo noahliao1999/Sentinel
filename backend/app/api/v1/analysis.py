@@ -4,11 +4,14 @@
 行业分类缓存需用已保存的 Token 刷新一次（stock_basic 普通积分可用）。
 """
 
-from datetime import date
+from datetime import date, timedelta
+from functools import lru_cache
 
 from fastapi import APIRouter, HTTPException
 
-from ...core.analysis import market
+from data.service import DataService
+
+from ...core.analysis import market, sentiment
 from ...services.token_store import load_token
 
 router = APIRouter(prefix="/analysis", tags=["分析"])
@@ -69,3 +72,33 @@ def industry_status():
     from data.paths import data_dir
     path = data_dir() / market.INDUSTRY_FILE
     return {"ready": path.exists(), "file": str(path)}
+
+
+@lru_cache(maxsize=16)
+def _sentiment_cached(day_iso: str, recent: int, ma_window: int) -> dict:
+    """情绪指标按 (日期, 参数) 缓存；数据拉取后重启服务或换日期即刷新。"""
+    target = date.fromisoformat(day_iso)
+    svc = DataService()
+    frame = svc.daily(target - timedelta(days=420), target)
+    return sentiment.compute(frame, target, names=svc.names(),
+                             recent=recent, ma_window=ma_window)
+
+
+@router.get("/market/sentiment")
+def market_sentiment(day: date | None = None, recent: int = 10, ma_window: int = 20):
+    """市场情绪周期：涨停/跌停/炸板率/昨日涨停溢价/连板梯队/宽度/择时状态。
+
+    全部基于本地收盘后日线静态计算，非实时行情。默认最近数据日。
+    """
+    target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
+    recent = max(1, min(int(recent), 60))
+    if ma_window < 2 or ma_window > 120:
+        raise HTTPException(status_code=400, detail="均线周期需在 2~120 之间")
+    try:
+        return _sentiment_cached(target.isoformat(), recent, ma_window)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"计算市场情绪失败：{exc}")

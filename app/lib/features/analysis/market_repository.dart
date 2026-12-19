@@ -1,4 +1,5 @@
 import '../../core/api_client.dart';
+import '../../core/format.dart';
 
 /// 从日线衍生的真实市场数据（涨停/连板、板块龙头）。
 /// 数据口径说明由后端返回，前端原样展示，不伪装成实时行情。
@@ -30,6 +31,120 @@ class MarketRepository {
       'limit': '$limit',
     });
     return LeadersSnapshot.fromJson(_asMap(data));
+  }
+
+  /// 市场情绪周期（涨停/跌停/炸板率/昨涨停溢价/连板梯队/择时状态）。
+  Future<SentimentSnapshot> sentiment({String? day, int recent = 10}) async {
+    final data = await _api.get('/api/v1/analysis/market/sentiment', query: {
+      if (day != null) 'day': day,
+      'recent': '$recent',
+    });
+    return SentimentSnapshot.fromJson(_asMap(data));
+  }
+}
+
+/// 单日情绪快照（用于最近 N 天表）。
+class SentimentDay {
+  SentimentDay({
+    required this.day,
+    required this.limitUp,
+    required this.sealedUp,
+    required this.brokenRate,
+    required this.premiumPct,
+    required this.breadthPct,
+  });
+
+  final String day;
+  final int limitUp;
+  final int sealedUp;
+  final double brokenRate;
+  final double? premiumPct;
+  final double breadthPct;
+
+  factory SentimentDay.fromJson(Map<String, dynamic> json) => SentimentDay(
+        day: dateLabel(json['day']),
+        limitUp: asInt(json['limit_up']),
+        sealedUp: asInt(json['sealed_up']),
+        brokenRate: asDouble(json['broken_rate']),
+        premiumPct: json['premium_pct'] == null
+            ? null
+            : asDouble(json['premium_pct']),
+        breadthPct: asDouble(json['breadth_pct']),
+      );
+}
+
+/// 市场情绪周期与择时状态（与后端 /analysis/market/sentiment 对应）。
+class SentimentSnapshot {
+  SentimentSnapshot({
+    required this.date,
+    required this.note,
+    required this.limitUp,
+    required this.sealedUp,
+    required this.limitDown,
+    required this.sealedDown,
+    required this.brokenRate,
+    required this.premiumPct,
+    required this.breadthPct,
+    required this.maxBoard,
+    required this.boardDist,
+    required this.regime,
+    required this.maWindow,
+    required this.index5dPct,
+    required this.index20dPct,
+    required this.regimeNote,
+    required this.recent,
+  });
+
+  final String date;
+  final String note;
+  final int limitUp;
+  final int sealedUp;
+  final int limitDown;
+  final int sealedDown;
+  final double brokenRate;
+  final double? premiumPct;
+  final double breadthPct;
+  final int maxBoard;
+  final Map<String, int> boardDist;
+  final String regime;
+  final int maWindow;
+  final double index5dPct;
+  final double index20dPct;
+  final String regimeNote;
+  final List<SentimentDay> recent;
+
+  bool get regimeOn => regime == 'on';
+
+  factory SentimentSnapshot.fromJson(Map<String, dynamic> json) {
+    final dist = <String, int>{};
+    final rawDist = json['board_dist'];
+    if (rawDist is Map) {
+      rawDist.forEach((k, v) => dist[k.toString()] = asInt(v));
+    }
+    return SentimentSnapshot(
+      date: dateLabel(json['date']),
+      note: json['note']?.toString() ?? '',
+      limitUp: asInt(json['limit_up']),
+      sealedUp: asInt(json['sealed_up']),
+      limitDown: asInt(json['limit_down']),
+      sealedDown: asInt(json['sealed_down']),
+      brokenRate: asDouble(json['broken_rate']),
+      premiumPct: json['premium_pct'] == null
+          ? null
+          : asDouble(json['premium_pct']),
+      breadthPct: asDouble(json['breadth_pct']),
+      maxBoard: asInt(json['max_board']),
+      boardDist: dist,
+      regime: json['regime']?.toString() ?? 'off',
+      maWindow: asInt(json['ma_window']) == 0 ? 20 : asInt(json['ma_window']),
+      index5dPct: asDouble(json['index_5d_pct']),
+      index20dPct: asDouble(json['index_20d_pct']),
+      regimeNote: json['regime_note']?.toString() ?? '',
+      recent: ((json['recent'] as List?) ?? [])
+          .whereType<Map>()
+          .map((e) => SentimentDay.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
   }
 }
 

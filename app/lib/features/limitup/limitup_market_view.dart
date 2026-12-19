@@ -20,6 +20,7 @@ class LimitUpMarketView extends StatefulWidget {
 class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
   ApiClient? _api;
   LimitUpSnapshot? _snapshot;
+  SentimentSnapshot? _sentiment;
   late final MarketRepository _marketRepo;
 
   @override
@@ -40,9 +41,16 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     setState(() => loading = true);
     try {
       final snap = await repo.limitUp(day: selectedDay, limit: 80);
+      SentimentSnapshot? mood;
+      try {
+        mood = await repo.sentiment(day: selectedDay, recent: 8);
+      } catch (_) {
+        mood = null; // 情绪接口失败不影响涨停榜
+      }
       if (!mounted) return;
       setState(() {
         _snapshot = snap;
+        _sentiment = mood;
         note = snap.note;
         error = null;
         loading = false;
@@ -56,12 +64,25 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
   Widget buildData() {
     final snap = _snapshot;
     if (snap == null || snap.items.isEmpty) {
-      return const EmptyHint(text: '该交易日没有涨停封板的股票');
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_sentiment != null) ...[
+            _sentimentCard(_sentiment!),
+            const SizedBox(height: 12),
+          ],
+          const EmptyHint(text: '该交易日没有涨停封板的股票'),
+        ],
+      );
     }
     final maxBoards = snap.items.map((e) => e.boards).reduce((a, b) => a > b ? a : b);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_sentiment != null) ...[
+          _sentimentCard(_sentiment!),
+          const SizedBox(height: 16),
+        ],
         Wrap(
           spacing: 12,
           runSpacing: 12,
@@ -122,6 +143,83 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       ],
     );
   }
+
+  Widget _sentimentCard(SentimentSnapshot s) {
+    final moodColor = s.regimeOn ? AppColors.warn : AppColors.info;
+    final premium = s.premiumPct == null
+        ? '—'
+        : '${s.premiumPct! >= 0 ? '+' : ''}${s.premiumPct!.toStringAsFixed(2)}%';
+    return SectionCard(
+      title: '市场情绪周期',
+      subtitle:
+          '${s.date} 收盘后静态数据；等权指数 MA${s.maWindow} 择时=${s.regimeOn ? '开（站上均线）' : '关（均线下方）'}',
+      children: [
+        NoticeBanner(text: s.regimeNote, color: moodColor),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _moodTile('涨停 / 封板', '${s.limitUp} / ${s.sealedUp}'),
+            _moodTile('跌停 / 封死', '${s.limitDown} / ${s.sealedDown}'),
+            _moodTile('炸板率', '${s.brokenRate.toStringAsFixed(1)}%'),
+            _moodTile('昨涨停溢价', premium),
+            _moodTile('涨跌宽度', '${s.breadthPct.toStringAsFixed(1)}%'),
+            _moodTile('最高连板', '${s.maxBoard} 板', color: AppColors.up),
+            _moodTile(
+                '连板梯队',
+                '1板 ${s.boardDist['1'] ?? 0} · 2板 ${s.boardDist['2'] ?? 0} · '
+                    '3板+ ${s.boardDist['3+'] ?? 0}'),
+            _moodTile('等权 5日 / 20日',
+                '${signedPct(s.index5dPct)} / ${signedPct(s.index20dPct)}'),
+          ],
+        ),
+        if (s.recent.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          const Text('最近几个交易日情绪',
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.muted)),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: DataTable(
+              columnSpacing: 18,
+              columns: const [
+                DataColumn(label: Text('日期')),
+                DataColumn(label: Text('涨停/封板')),
+                DataColumn(label: Text('炸板率')),
+                DataColumn(label: Text('昨涨停溢价')),
+                DataColumn(label: Text('宽度')),
+              ],
+              rows: s.recent.reversed.map((d) {
+                return DataRow(cells: [
+                  DataCell(Text(d.day)),
+                  DataCell(Text('${d.limitUp} / ${d.sealedUp}')),
+                  DataCell(Text('${d.brokenRate.toStringAsFixed(1)}%')),
+                  DataCell(Text(d.premiumPct == null
+                      ? '—'
+                      : '${d.premiumPct! >= 0 ? '+' : ''}${d.premiumPct!.toStringAsFixed(2)}%')),
+                  DataCell(Text('${d.breadthPct.toStringAsFixed(1)}%')),
+                ]);
+              }).toList(),
+            ),
+          ),
+        ],
+        if (s.note.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(s.note,
+              style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+        ],
+      ],
+    );
+  }
+
+  Widget _moodTile(String label, String value, {Color? color}) => SizedBox(
+        width: 150,
+        child: StatTile(label: label, value: value, color: color),
+      );
 
   @override
   Widget build(BuildContext context) {

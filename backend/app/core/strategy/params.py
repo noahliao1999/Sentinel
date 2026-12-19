@@ -123,6 +123,10 @@ class RiskParams(BaseModel):
         default=10.0, ge=0,
         json_schema_extra=_help("账户总资金从最高点亏到这个比例就停手，卖掉持仓不再买（0=关掉）"),
     )
+    account_stop_cooldown_days: int = Field(
+        default=0, ge=0,
+        json_schema_extra=_help("触发账户止损后暂停多少自然日再恢复（0=本轮不再恢复，长周期回测建议填 20 观察后续）"),
+    )
 
 
 class UniverseParams(BaseModel):
@@ -139,6 +143,14 @@ class UniverseParams(BaseModel):
     min_amount_wan: float = Field(
         default=3000.0, ge=0,
         json_schema_extra=_help("当日成交额低于 N 万元不碰（太冷门成交不可信；0=关闭）"),
+    )
+    regime_filter: bool = Field(
+        default=False,
+        json_schema_extra=_help("大盘择时：全市场等权指数在均线下方时禁止开新仓（默认关，建议打开对照）"),
+    )
+    regime_ma_window: int = Field(
+        default=20, ge=2,
+        json_schema_extra=_help("上面说的均线用多少日（20 约一个月）"),
     )
 
 

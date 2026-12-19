@@ -17,6 +17,7 @@ import pandas as pd
 
 from ..market_rules import is_sealed_limit_down, is_sealed_limit_up
 from ..strategy.params import StrategyParams
+from ..strategy.regime import regime_map
 from ..strategy.screen_batch import passed_set
 from .adjust import with_adjusted
 from .costs import CostConfig, buy_cost, sell_cost
@@ -104,6 +105,16 @@ class BacktestEngine:
         by_day: dict[date, pd.DataFrame] = {
             day: group for day, group in data.groupby("trade_date")
         }
+
+        # 市场状态过滤（择时）：等权指数在均线下方时禁止开新仓
+        regime_ok: dict[date, bool] | None = None
+        if self.params.universe.regime_filter:
+            regime = regime_map(data, self.params.universe.regime_ma_window)
+            if regime:
+                regime_ok = regime
+            elif on_log:
+                on_log("市场状态过滤已开启，但数据缺少涨跌幅：本次不生效")
+        passed_days = {d for _, d in passed} if regime_ok is not None else set()
         total = len(days)
         equity_curve: list[DailyEquity] = []
         if on_log:
@@ -111,7 +122,8 @@ class BacktestEngine:
 
         # 账户级风控状态：单笔止损只能防一次亏太多，账户级熔断才能防连续小亏叠加。
         peak_equity = self.initial_cash
-        halted = False            # 账户止损触发后，剩余区间不再开新仓
+        halted = False            # 账户止损触发后暂停开新仓
+        halted_at: date | None = None  # 触发日（用于冷却后恢复）
         last_entry_day: date | None = None
         last_loss_day: date | None = None
         risk = self.params.risk
@@ -164,12 +176,25 @@ class BacktestEngine:
                             self._sell_exec_price(float(bar.close)), day,
                         )
                 halted = True
+                halted_at = day
                 if on_log:
+                    cooldown = risk.account_stop_cooldown_days
+                    extra = (f"，冷却 {cooldown} 天后恢复" if cooldown > 0 else "，本轮不再开新仓")
                     on_log(
                         f"{day} 账户回撤触发止损：权益 {equity_now:,.0f} 元，"
                         f"较最高 {peak_equity:,.0f} 元回撤超过 {risk.account_stop_pct:g}%，"
-                        f"清仓并停止开新仓"
+                        f"清仓并停止开新仓{extra}"
                     )
+
+            # 冷却结束：重置峰值后恢复开仓（0=本轮不再恢复）
+            if (halted and halted_at is not None
+                    and risk.account_stop_cooldown_days > 0
+                    and (day - halted_at).days >= risk.account_stop_cooldown_days):
+                halted = False
+                peak_equity = equity_now
+                halted_at = None
+                if on_log:
+                    on_log(f"{day} 账户止损冷却结束，峰值重置为 {equity_now:,.0f} 元并恢复交易")
 
             # 熔断后仍有持仓（跌停封死卖不掉的）：每个交易日继续尝试清仓
             if halted and account.positions:
@@ -181,8 +206,16 @@ class BacktestEngine:
                             self._sell_exec_price(float(bar.close)), day,
                         )
 
-            # 买入：出手要少 —— 持仓上限 + 两次买入间隔 + 亏损后冷静期
-            can_buy = (not halted and
+            # 买入：出手要少 —— 市场状态 + 持仓上限 + 两次买入间隔 + 亏损后冷静期
+            regime_on = True
+            if regime_ok is not None:
+                regime_on = regime_ok.get(day, False)
+                if not regime_on and day in passed_days and on_log:
+                    on_log(
+                        f"{day} 市场过滤：等权指数在 MA{self.params.universe.regime_ma_window} "
+                        f"下方，有信号也不开新仓"
+                    )
+            can_buy = (not halted and regime_on and
                        len(account.positions) < risk.max_open_positions)
             if can_buy and last_entry_day is not None:
                 can_buy = (day - last_entry_day).days >= risk.min_days_between_entries

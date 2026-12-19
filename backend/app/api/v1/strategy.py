@@ -16,7 +16,7 @@ STAGE_NAMES = {
     "position": "三、位置划不划算",
     "price": "四、买卖价位",
     "risk": "五、风控",
-    "universe": "六、股票池过滤",
+    "universe": "六、股票池与市场过滤",
 }
 
 
