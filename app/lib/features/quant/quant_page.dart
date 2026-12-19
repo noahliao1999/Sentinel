@@ -23,7 +23,6 @@ class _QuantPageState extends State<QuantPage> {
   late final ApiClient _api;
   late final QuantRepository _repo;
 
-  final _baseUrlController = TextEditingController();
   final _tokenController = TextEditingController();
   final _startController = TextEditingController();
   final _endController = TextEditingController();
@@ -36,6 +35,7 @@ class _QuantPageState extends State<QuantPage> {
   String? _error;
   String _message = '';
   bool _busy = false;
+  bool _connected = false;
   String? _pullTaskId;
   String? _backtestTaskId;
   Timer? _timer;
@@ -47,7 +47,6 @@ class _QuantPageState extends State<QuantPage> {
         baseUrl: widget.store.readString('server.baseUrl') ??
             ApiClient.defaultBaseUrl);
     _repo = QuantRepository(_api);
-    _baseUrlController.text = _api.baseUrl;
     final now = DateTime.now();
     _startController.text = _date(now.subtract(const Duration(days: 365)));
     _endController.text = _date(now);
@@ -58,7 +57,6 @@ class _QuantPageState extends State<QuantPage> {
   @override
   void dispose() {
     _timer?.cancel();
-    _baseUrlController.dispose();
     _tokenController.dispose();
     _startController.dispose();
     _endController.dispose();
@@ -74,25 +72,30 @@ class _QuantPageState extends State<QuantPage> {
   Future<void> _load() async {
     setState(() => _busy = true);
     final errors = <String>[];
+    var connected = false;
     try {
       final token = await _repo.getToken();
       _tokenController.text = token;
+      connected = true;
     } catch (e) {
-      errors.add('Token：$e');
+      errors.add('服务连接：$e');
     }
-    try {
-      _availableYears = await _repo.dataStatus();
-    } catch (e) {
-      errors.add('数据状态：$e');
-    }
-    try {
-      _groups = await _repo.strategyParams();
-    } catch (e) {
-      errors.add('策略参数：$e');
+    if (connected) {
+      try {
+        _availableYears = await _repo.dataStatus();
+      } catch (e) {
+        errors.add('数据状态：$e');
+      }
+      try {
+        _groups = await _repo.strategyParams();
+      } catch (e) {
+        errors.add('策略参数：$e');
+      }
     }
     if (!mounted) return;
     setState(() {
       _busy = false;
+      _connected = connected;
       _error = errors.isEmpty ? null : errors.join('\n');
       if (errors.isEmpty) _message = '已连接服务，可以开始回测。';
     });
@@ -119,31 +122,37 @@ class _QuantPageState extends State<QuantPage> {
     }
   }
 
-  Future<void> _saveServer() async {
-    final url = _baseUrlController.text.trim();
-    if (url.isEmpty) return;
-    await widget.store.writeString('server.baseUrl', url);
-    setState(() {
-      _api.baseUrl = url;
-      _message = '服务地址已更新：$url';
-    });
+  Future<void> _clearToken() async {
+    await _repo.clearToken();
+    _tokenController.clear();
+  }
+
+  Future<void> _openSettings() async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ConnectionDialog(
+        initialUrl: _api.baseUrl,
+        initialToken: _tokenController.text,
+        onSave: _applyConnection,
+        onClearToken: _clearToken,
+      ),
+    );
+    if (!mounted || saved != true) return;
+    setState(() => _message = '连接设置已保存。');
     await _load();
   }
 
-  Future<void> _saveToken() => _run(
-        () => _repo.saveToken(_tokenController.text.trim()),
-        okMessage: 'Token 已保存在运行服务的这台电脑上。',
-      );
-
-  Future<void> _clearToken() => _run(() async {
-        await _repo.clearToken();
-        _tokenController.clear();
-      }, okMessage: '已清除本机 Token。');
+  Future<void> _applyConnection(String url, String token) async {
+    await widget.store.writeString('server.baseUrl', url);
+    _api.baseUrl = url;
+    await _repo.saveToken(token);
+    _tokenController.text = token;
+  }
 
   Future<void> _pull() {
     final token = _tokenController.text.trim();
     if (token.isEmpty) {
-      setState(() => _error = '请先填写 Tushare Token');
+      setState(() => _error = '还没有填 Tushare Token，请点右上角「连接设置」填好再来');
       return Future.value();
     }
     return _run(() async {
@@ -230,9 +239,20 @@ class _QuantPageState extends State<QuantPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const PageHeader(
-            title: '量化回测',
-            description: '复用 H5 同一套后端接口。系统只做筛选与验证，买卖由你决定。',
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Expanded(
+                child: PageHeader(
+                  title: '量化回测',
+                  description: '复用 H5 同一套后端接口。系统只做筛选与验证，买卖由你决定。',
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: _connectionButton(),
+              ),
+            ],
           ),
           if (_error != null)
             Padding(
@@ -248,50 +268,7 @@ class _QuantPageState extends State<QuantPage> {
               ),
             ),
           SectionCard(
-            title: '① 服务与 Token',
-            subtitle: '桌面端默认连接本机 8002 端口，Token 只保存在这台电脑',
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _baseUrlController,
-                      decoration: const InputDecoration(labelText: '服务地址'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton(
-                      onPressed: _busy ? null : _saveServer,
-                      child: const Text('应用地址')),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _tokenController,
-                obscureText: true,
-                decoration: const InputDecoration(
-                    labelText: 'Tushare Token', helperText: '只用于拉数据，不会上传'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  FilledButton(
-                      onPressed: _busy ? null : _saveToken,
-                      child: const Text('保存 Token')),
-                  const SizedBox(width: 10),
-                  TextButton(
-                      onPressed: _busy ? null : _clearToken,
-                      child: const Text('清除')),
-                  const Spacer(),
-                  TextButton(onPressed: _load, child: const Text('重新连接')),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          SectionCard(
-            title: '② 拉取历史数据',
+            title: '① 拉取历史数据',
             subtitle: _availableYears.isEmpty
                 ? '本机还没有日线数据'
                 : '已有年份：${_availableYears.join('、')}',
@@ -319,7 +296,7 @@ class _QuantPageState extends State<QuantPage> {
           ),
           const SizedBox(height: 16),
           SectionCard(
-            title: '③ 策略参数',
+            title: '② 策略参数',
             subtitle: '每项都配了大白话说明，只改数字即可；默认值来自需求文档',
             children: _groups.isEmpty
                 ? const [EmptyHint(text: '尚未加载参数，请先确认服务地址')]
@@ -344,7 +321,7 @@ class _QuantPageState extends State<QuantPage> {
           ),
           const SizedBox(height: 16),
           SectionCard(
-            title: '④ 运行回测',
+            title: '③ 运行回测',
             subtitle: '用历史数据逐日模拟，先看能不能赚钱，再考虑实盘',
             children: [
               Row(
@@ -381,6 +358,27 @@ class _QuantPageState extends State<QuantPage> {
     );
   }
 
+  Widget _connectionButton() {
+    final host = Uri.tryParse(_api.baseUrl)?.authority ?? _api.baseUrl;
+    final color = _connected ? AppColors.down : AppColors.up;
+    return OutlinedButton.icon(
+      onPressed: _busy ? null : _openSettings,
+      icon: Icon(
+        _connected ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+        size: 16,
+        color: color,
+      ),
+      label: Text(_connected ? '已连接 $host · 设置' : '未连接 · 连接设置'),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.inkSoft,
+        side: const BorderSide(color: AppColors.lineStrong),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+    );
+  }
+
   Widget _fieldInput(StrategyField field) {
     if (field.type == 'bool') {
       return SizedBox(
@@ -407,6 +405,143 @@ class _QuantPageState extends State<QuantPage> {
           if (n != null) field.value = field.type == 'int' ? n.toInt() : n;
         },
       ),
+    );
+  }
+}
+
+/// 连接设置弹窗：服务地址和 Token 是一次性配置，收在右上角按钮里。
+class _ConnectionDialog extends StatefulWidget {
+  const _ConnectionDialog({
+    required this.initialUrl,
+    required this.initialToken,
+    required this.onSave,
+    required this.onClearToken,
+  });
+
+  final String initialUrl;
+  final String initialToken;
+  final Future<void> Function(String url, String token) onSave;
+  final Future<void> Function() onClearToken;
+
+  @override
+  State<_ConnectionDialog> createState() => _ConnectionDialogState();
+}
+
+class _ConnectionDialogState extends State<_ConnectionDialog> {
+  late final TextEditingController _urlController;
+  late final TextEditingController _tokenController;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlController = TextEditingController(text: widget.initialUrl);
+    _tokenController = TextEditingController(text: widget.initialToken);
+  }
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _tokenController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final url = _urlController.text.trim();
+    if (url.isEmpty) {
+      setState(() => _error = '服务地址不能为空');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave(url, _tokenController.text.trim());
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  Future<void> _clear() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onClearToken();
+      if (!mounted) return;
+      _tokenController.clear();
+      setState(() => _busy = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('连接设置'),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              '服务地址和 Token 只需配置一次，之后会自动记住。\n'
+              'Token 只保存在运行服务的这台电脑上，不会上传。',
+              style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _urlController,
+              decoration: const InputDecoration(
+                labelText: '服务地址',
+                helperText: '桌面端默认 http://127.0.0.1:8002',
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _tokenController,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Tushare Token',
+                helperText: '只用于拉数据',
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(_error!,
+                  style: const TextStyle(fontSize: 12, color: AppColors.up)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : _clear,
+          child: const Text('清除 Token'),
+        ),
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          child: const Text('保存并连接'),
+        ),
+      ],
     );
   }
 }
