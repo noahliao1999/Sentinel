@@ -27,4 +27,9 @@ export const api = {
   runBacktest: (payload) => request('/api/v1/backtest/run', {
     method: 'POST', body: JSON.stringify(payload),
   }),
+  startBacktest: (payload) => request('/api/v1/backtest/start', {
+    method: 'POST', body: JSON.stringify(payload),
+  }),
+  backtestStatus: (taskId) => request(`/api/v1/backtest/status/${taskId}`),
+  backtestReport: (taskId) => request(`/api/v1/backtest/report/${taskId}`),
 };

@@ -172,37 +172,80 @@ async function renderStrategy() {
   }
 }
 
-/* 步骤4：跑回测 */
+/* 步骤4：跑回测（后台任务 + 实时进度/日志） */
 function renderBacktest() {
   const panel = el('panel-backtest');
   panel.innerHTML = `
     <h2>第四步：跑回测</h2>
-    <p class="hint">选一段时间，用刚才的策略在这段历史上模拟买卖，看看能赚多少。</p>
+    <p class="hint">选一段时间，用刚才的策略在这段历史上模拟买卖，看看能赚多少。跑的过程中能看到实时进度。</p>
     <div class="row">
       <div><label>开始日期</label><input type="text" id="bt-start" value="2025-01-01" placeholder="YYYY-MM-DD"></div>
       <div><label>结束日期</label><input type="text" id="bt-end" value="2025-12-31" placeholder="YYYY-MM-DD"></div>
     </div>
     <div><button id="run-bt">开始回测</button></div>
-    <div id="bt-status" class="status-line"></div>`;
+    <div class="progress-bar"><div class="progress-fill" id="bt-fill"></div></div>
+    <div id="bt-status" class="status-line">还没开始。点上面的按钮开始回测。</div>
+    <div class="log-box" id="bt-logs"></div>`;
   el('run-bt').onclick = async () => {
     const btn = el('run-bt');
     btn.disabled = true;
-    el('bt-status').textContent = '正在回测，请稍候…';
+    const status = el('bt-status');
+    const logs = el('bt-logs');
+    const fill = el('bt-fill');
+    logs.innerHTML = '';
+    fill.style.width = '0%';
+    status.textContent = '正在提交回测任务…';
     try {
-      reportCache = await api.runBacktest({
+      const task = await api.startBacktest({
         start: el('bt-start').value.trim(),
         end: el('bt-end').value.trim(),
         params: paramsTree,
       });
-      el('tab-backtest').classList.add('done');
-      renderResult();
-      goto('result');
+      status.textContent = '任务已提交，正在准备…';
+      await pollBacktest(task.task_id, btn, status, logs, fill);
     } catch (e) {
-      el('bt-status').innerHTML = `<span class="error">回测失败：${e.message}</span>`;
-    } finally {
+      status.innerHTML = `<span class="error">回测失败：${e.message}</span>`;
       btn.disabled = false;
     }
   };
+}
+
+async function pollBacktest(taskId, btn, status, logs, fill) {
+  let lastLogCount = 0;
+  for (;;) {
+    const s = await api.backtestStatus(taskId);
+    const pct = s.total ? Math.round(s.done / s.total * 100) : 0;
+    fill.style.width = pct + '%';
+    status.textContent = `${s.message}${s.total ? '（' + pct + '%）' : ''}`;
+
+    // 追加新日志（只渲染增量，保留滚动到底部）
+    if (s.logs.length !== lastLogCount) {
+      s.logs.slice(lastLogCount).forEach(line => {
+        const row = document.createElement('div');
+        row.textContent = line;
+        if (line.includes('完成')) row.className = 'log-done';
+        logs.appendChild(row);
+      });
+      lastLogCount = s.logs.length;
+      logs.scrollTop = logs.scrollHeight;
+    }
+
+    if (s.status === 'error') {
+      status.innerHTML = `<span class="error">回测失败：${s.error || s.message}</span>`;
+      btn.disabled = false;
+      return;
+    }
+    if (s.status === 'done') {
+      reportCache = await api.backtestReport(taskId);
+      fill.style.width = '100%';
+      el('tab-backtest').classList.add('done');
+      btn.disabled = false;
+      renderResult();
+      goto('result');
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
 }
 
 /* 步骤5：看结果 */
