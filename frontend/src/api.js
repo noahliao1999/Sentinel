@@ -1,0 +1,30 @@
+/* API 请求封装：所有后端调用集中在此，Flutter 端日后照此实现即可。 */
+
+const BASE = '';  // 同源部署；若前后端分离可改成 'http://localhost:8000'
+
+async function request(path, options = {}) {
+  const res = await fetch(BASE + path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail || detail; } catch (_) {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+export const api = {
+  health: () => request('/health'),
+  dataStatus: () => request('/api/v1/data/status'),
+  dataCheck: (start, end) => request(`/api/v1/data/check?start=${start}&end=${end}`),
+  startPull: (payload) => request('/api/v1/data/pull', {
+    method: 'POST', body: JSON.stringify(payload),
+  }),
+  pullStatus: (taskId) => request(`/api/v1/data/pull/${taskId}`),
+  strategyParams: () => request('/api/v1/strategy/params'),
+  runBacktest: (payload) => request('/api/v1/backtest/run', {
+    method: 'POST', body: JSON.stringify(payload),
+  }),
+};
