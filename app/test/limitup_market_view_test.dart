@@ -1,0 +1,156 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:app/core/api_client.dart';
+import 'package:app/core/app_theme.dart';
+import 'package:app/features/analysis/market_repository.dart';
+import 'package:app/features/limitup/limitup_market_view.dart';
+
+class _FakeMarketRepo extends MarketRepository {
+  _FakeMarketRepo() : super(ApiClient(baseUrl: 'http://127.0.0.1:1'));
+
+  @override
+  Future<List<String>> tradingDays() async => ['2026-12-18'];
+
+  @override
+  Future<LimitPoolsSnapshot> limitPools({String? day, bool refresh = false}) async {
+    return LimitPoolsSnapshot.fromJson(snapshotJson);
+  }
+
+  @override
+  Future<SentimentSnapshot> sentiment({String? day, int recent = 10}) async {
+    throw Exception('测试不加载情绪');
+  }
+}
+
+Map<String, dynamic> _item(String code, String name, Map<String, dynamic> extra) => {
+      'code': code,
+      'ts_code': code.startsWith('6') ? '$code.SH' : '$code.SZ',
+      'name': name,
+      'industry': '测试行业',
+      'close': 12.5,
+      'pct_chg': 10.0,
+      'amount_wan': 58237.0,
+      'turnover_rate': 8.2,
+      ...extra,
+    };
+
+final snapshotJson = {
+  'date': '2026-12-18',
+  'source': 'eastmoney',
+  'from_eastmoney': true,
+  'note': '东方财富盘后榜单',
+  'summary': {
+    'limit_up': 2,
+    'broken_up': 1,
+    'limit_down': 1,
+    'broken_down': 1,
+    'up_sealed_rate': 66.7,
+    'down_sealed_rate': 50.0,
+    'one_word': 1,
+    'one_word_rate': 50.0,
+    'resume': 1,
+    'resume_rate': 50.0,
+    'multi_board': 1,
+    'multi_board_rate': 50.0,
+    'max_board': 3,
+    'board_dist': {'1': 1, '2': 0, '3+': 1},
+  },
+  'limit_up': [
+    _item('002045', '国光电器', {
+      'boards': 3,
+      'open_times': 0,
+      'one_word': true,
+      'first_time': '09:25:00',
+      'last_time': '09:25:00',
+      'fund_wan': 3499.3,
+    }),
+    _item('000586', '汇源通信', {
+      'boards': 1,
+      'open_times': 5,
+      'one_word': false,
+      'first_time': '09:35:00',
+      'last_time': '14:48:51',
+      'fund_wan': 33454.0,
+    }),
+  ],
+  'broken_up': [
+    _item('600376', '首开股份', {'open_times': 7, 'prev_boards': 4, 'stat': '5天4板'}),
+  ],
+  'limit_down': [
+    _item('000656', '金科股份', {'days': 5, 'open_times': 0, 'one_word': true}),
+  ],
+  'broken_down': [
+    _item('000001', '平安银行', {'low_pct': -10.0, 'pct_chg': -7.0, 'prev_down_streak': 1}),
+  ],
+};
+
+Widget _app() => MaterialApp(
+      theme: AppTheme.dark,
+      home: Scaffold(
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: LimitUpMarketView(
+            baseUrl: 'http://127.0.0.1:1',
+            repository: _FakeMarketRepo(),
+          ),
+        ),
+      ),
+    );
+
+void main() {
+  testWidgets('打板页首屏：温度条 + 四池页签 + 筛选 + 表格', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    // 顶部工具栏 + 数据来源角标
+    expect(find.text('获取打板数据'), findsOneWidget);
+    expect(find.text('东财榜单'), findsOneWidget);
+    // 隐藏的口径横幅不再占据页面顶部（只在 tooltip 中）
+    expect(find.text('东方财富盘后榜单'), findsNothing);
+
+    // 市场温度条
+    expect(find.text('涨停封板率'), findsOneWidget);
+    expect(find.text('66.7%'), findsOneWidget);
+    expect(find.text('跌停封死率'), findsOneWidget);
+    expect(find.text('最高连板'), findsOneWidget);
+    expect(find.text('连板梯队'), findsOneWidget);
+
+    // 四池页签 + 数量
+    expect(find.text('涨停板'), findsOneWidget);
+    expect(find.text('涨停炸板'), findsOneWidget);
+    expect(find.text('跌停板'), findsOneWidget);
+    expect(find.text('跌停炸板'), findsOneWidget);
+
+    // 筛选 chip 带命中数与占比
+    expect(find.text('一字板 1 · 50.0%'), findsOneWidget);
+    expect(find.text('回封 1 · 50.0%'), findsOneWidget);
+
+    // 表格内容：名称 + 类型 + 金额带单位
+    expect(find.text('国光电器'), findsOneWidget);
+    expect(find.text('一字板'), findsOneWidget);
+    expect(find.text('回封5次'), findsOneWidget);
+    expect(find.text('33454万'), findsNothing);
+    expect(find.text('3.35亿'), findsOneWidget);
+    expect(find.text('3499万'), findsOneWidget);
+
+    // 切换池子
+    await tester.tap(find.text('涨停炸板'));
+    await tester.pumpAndSettle();
+    expect(find.text('首开股份'), findsOneWidget);
+    expect(find.text('昨日连板'), findsOneWidget);
+  });
+
+  testWidgets('窄窗口下不溢出', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(720, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('涨停封板率'), findsOneWidget);
+  });
+}

@@ -8,13 +8,21 @@ import '../analysis/market_repository.dart';
 import '../analysis/market_widgets.dart';
 import 'limit_pool_logic.dart';
 
-/// 打板真实数据视图：重点展示 涨停板 / 涨停炸板 / 跌停板 / 跌停炸板 四池，
-/// 支持按 一字板、回封、连板等筛选并显示命中数量与占比；
+/// 打板真实数据视图：页面从上到下只保留
+/// ① 工具栏（交易日 / 获取按钮 / 数据来源）② 一行市场温度条（封板率、封死率、最高板、梯队）
+/// ③ 四池页签 + 搜索 + 筛选 ④ 表格（重点内容，首屏可见）
 /// 市场情绪周期降级为底部可折叠的辅助参考。
 class LimitUpMarketView extends StatefulWidget {
-  const LimitUpMarketView({super.key, required this.baseUrl});
+  const LimitUpMarketView({
+    super.key,
+    required this.baseUrl,
+    this.repository,
+  });
 
   final String baseUrl;
+
+  /// 测试时可注入假的仓库，避免真实网络请求。
+  final MarketRepository? repository;
 
   @override
   State<LimitUpMarketView> createState() => _LimitUpMarketViewState();
@@ -43,6 +51,10 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   @override
   Future<void> initRepository() async {
+    if (widget.repository != null) {
+      _marketRepo = widget.repository!;
+      return;
+    }
     _api = ApiClient(baseUrl: widget.baseUrl);
     _marketRepo = MarketRepository(_api!);
   }
@@ -58,7 +70,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   Future<void> _fetch({bool force = false}) async {
     if (selectedDay == null) {
-      setResult(note: '暂无可用的交易日数据', error: null);
+      setResult(note: null, error: null);
       return;
     }
     if (mounted) setState(() => loading = true);
@@ -74,7 +86,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       setState(() {
         _snapshot = snap;
         _sentiment = mood;
-        note = snap.note;
+        // 口径说明放进「数据来源」角标 tooltip，不在页面顶部占一条横幅
+        note = null;
         error = null;
         loading = false;
         _filterId = 'all';
@@ -101,15 +114,77 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        buildControls(
-          label: '选择交易日',
-          actionLabel: '获取打板数据',
-          actionLoadingLabel: '获取中…',
-          onAction: () => _fetch(force: true),
-        ),
-        const SizedBox(height: 16),
+        _toolbar(),
+        if (error != null) ...[
+          const SizedBox(height: 10),
+          NoticeBanner(text: error!, color: AppColors.up),
+        ],
+        const SizedBox(height: 12),
         buildBody(),
       ],
+    );
+  }
+
+  // ---------------- 工具栏：交易日 + 获取按钮 + 数据来源 ----------------
+
+  Widget _toolbar() {
+    final snap = _snapshot;
+    return Row(
+      children: [
+        SizedBox(
+          width: 196,
+          child: DropdownButtonFormField<String>(
+            // 用 value 兼容 Flutter 3.27 / 3.50（3.50 仍支持，仅标记弃用）
+            value: days.contains(selectedDay) ? selectedDay : null,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '交易日',
+              prefixIcon: Icon(Icons.calendar_month_outlined, size: 16),
+              isDense: true,
+              contentPadding:
+                  EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            ),
+            items: days
+                .map((d) => DropdownMenuItem(value: d, child: Text(d)))
+                .toList(),
+            onChanged: loading ? null : onDayChanged,
+          ),
+        ),
+        const SizedBox(width: 10),
+        FilledButton.icon(
+          onPressed: loading ? null : () => _fetch(force: true),
+          icon: loading
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.refresh, size: 16),
+          label: Text(loading ? '获取中…' : '获取打板数据'),
+        ),
+        const Spacer(),
+        if (snap != null) _sourceBadge(snap),
+      ],
+    );
+  }
+
+  Widget _sourceBadge(LimitPoolsSnapshot snap) {
+    final east = snap.fromEastmoney;
+    final color = east ? AppColors.info : AppColors.warn;
+    final label = east ? '东财榜单' : '本地日线近似';
+    final tip = east
+        ? '${snap.date} 来源：东方财富盘后榜单（含连板数、开板/回封次数、封板时间、封单额）；'
+            '跌停炸板由本地日线近似。\n${snap.note}'
+        : '${snap.date} 来源：本地日线近似（该日东财榜单不可回溯）。\n${snap.note}';
+    return Tooltip(
+      message: tip,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          StatusChip(label: label, color: color),
+          const SizedBox(width: 5),
+          const Icon(Icons.info_outline, size: 14, color: AppColors.muted),
+        ],
+      ),
     );
   }
 
@@ -122,10 +197,10 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _poolCards(snap),
-        const SizedBox(height: 14),
-        _summaryCard(snap),
-        const SizedBox(height: 14),
+        _pulseBar(snap),
+        const SizedBox(height: 10),
+        _tabsRow(snap),
+        const SizedBox(height: 10),
         _poolSection(snap),
         if (_sentiment != null) ...[
           const SizedBox(height: 14),
@@ -136,78 +211,188 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     );
   }
 
-  // ---------------- 四池切换卡片 ----------------
+  // ---------------- 一行市场温度条 ----------------
 
-  Widget _poolCards(LimitPoolsSnapshot snap) {
+  Widget _pulseBar(LimitPoolsSnapshot snap) {
     final s = snap.summary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Wrap(
+        spacing: 26,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _metric(
+            '涨停封板率',
+            '${s.upSealedRate.toStringAsFixed(1)}%',
+            sub: '涨停 ${s.limitUp} · 触板 ${s.limitUp + s.brokenUp}',
+            color: AppColors.up,
+          ),
+          _metric(
+            '跌停封死率',
+            '${s.downSealedRate.toStringAsFixed(1)}%',
+            sub: '跌停 ${s.limitDown} · 触板 ${s.limitDown + s.brokenDown}',
+            color: AppColors.down,
+          ),
+          _metric(
+            '最高连板',
+            '${s.maxBoard} 板',
+            sub: '连板 ${s.multiBoard} 只',
+            color: AppColors.warn,
+          ),
+          _ladder(s),
+        ],
+      ),
+    );
+  }
+
+  Widget _metric(String label, String value,
+      {String? sub, Color? color}) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(label,
+            style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+        const SizedBox(width: 6),
+        Text(value,
+            style: AppTheme.number.copyWith(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: color ?? AppColors.ink)),
+        if (sub != null) ...[
+          const SizedBox(width: 6),
+          Text(sub,
+              style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+        ],
+      ],
+    );
+  }
+
+  Widget _ladder(LimitPoolSummary s) {
+    Widget chip(String label, int n) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceAlt,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(label,
+                  style:
+                      const TextStyle(fontSize: 11, color: AppColors.muted)),
+              const SizedBox(width: 4),
+              Text('$n',
+                  style: AppTheme.number.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: n > 0 ? AppColors.ink : AppColors.muted)),
+            ],
+          ),
+        );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text('连板梯队',
+            style: TextStyle(fontSize: 11, color: AppColors.muted)),
+        const SizedBox(width: 6),
+        chip('1板', s.boardDist['1'] ?? 0),
+        const SizedBox(width: 4),
+        chip('2板', s.boardDist['2'] ?? 0),
+        const SizedBox(width: 4),
+        chip('3板+', s.boardDist['3+'] ?? 0),
+      ],
+    );
+  }
+
+  // ---------------- 四池页签 + 搜索 ----------------
+
+  Widget _tabsRow(LimitPoolsSnapshot snap) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: _poolTabs(snap),
+          ),
+        ),
+        const SizedBox(width: 12),
+        SizedBox(
+          width: 190,
+          child: TextField(
+            controller: _searchCtrl,
+            style: const TextStyle(fontSize: 12),
+            decoration: const InputDecoration(
+              hintText: '搜索名称 / 代码 / 行业',
+              hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+              prefixIcon: Icon(Icons.search, size: 15),
+              prefixIconConstraints:
+                  BoxConstraints(minWidth: 30, minHeight: 30),
+              isDense: true,
+              contentPadding:
+                  EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            ),
+            onChanged: (v) => setState(() => _keyword = v),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _poolTabs(LimitPoolsSnapshot snap) {
     return Row(
       children: List.generate(4, (i) {
         final count = poolItems(snap, i).length;
-        final share = poolShare(snap, i);
-        final color = _poolColors[i];
         final selected = _pool == i;
-        final hint = i == 0
-            ? '封板率 ${s.upSealedRate.toStringAsFixed(1)}%'
-            : i == 1
-                ? '炸板占比 ${share.toStringAsFixed(1)}%'
-                : i == 2
-                    ? '封死率 ${s.downSealedRate.toStringAsFixed(1)}%'
-                    : '炸板占比 ${share.toStringAsFixed(1)}%';
-        return Expanded(
-          child: Padding(
-            padding: EdgeInsets.only(right: i == 3 ? 0 : 10),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => _selectPool(i),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: selected ? AppColors.surfaceHover : AppColors.surface,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                      color: selected ? color : AppColors.line,
-                      width: selected ? 1.4 : 1),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(poolLabels[i],
-                            style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: selected ? AppColors.ink : AppColors.muted)),
-                        const Spacer(),
-                        if (selected)
-                          Icon(Icons.check_circle, size: 14, color: color),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Text('$count',
-                            style: AppTheme.number.copyWith(
-                                fontSize: 26,
-                                fontWeight: FontWeight.w700,
-                                color: count > 0 ? color : AppColors.muted)),
-                        const SizedBox(width: 6),
-                        const Text('只',
-                            style: TextStyle(
-                                fontSize: 11, color: AppColors.muted)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '$hint · 占比 ${share.toStringAsFixed(1)}%',
-                      style: const TextStyle(
-                          fontSize: 11, color: AppColors.muted),
-                    ),
-                  ],
+        final color = _poolColors[i];
+        return InkWell(
+          onTap: () => _selectPool(i),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: selected ? color.withValues(alpha: 0.10) : null,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+              border: Border(
+                bottom: BorderSide(
+                  color: selected ? color : Colors.transparent,
+                  width: 2,
                 ),
               ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  poolLabels[i],
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? AppColors.ink : AppColors.muted,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '$count',
+                  style: AppTheme.number.copyWith(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: count > 0
+                        ? (selected ? color : AppColors.inkSoft)
+                        : AppColors.muted,
+                  ),
+                ),
+              ],
             ),
           ),
         );
@@ -215,148 +400,97 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     );
   }
 
-  // ---------------- 关键占比 ----------------
-
-  Widget _summaryCard(LimitPoolsSnapshot snap) {
-    final s = snap.summary;
-    final source = snap.fromEastmoney
-        ? '东方财富盘后榜单 + 本地日线'
-        : '本地日线近似（该日东财榜单不可回溯）';
-    return SectionCard(
-      title: '关键占比',
-      subtitle: '${snap.date} · $source',
-      children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            _tile(
-              '涨停封板率',
-              '${s.upSealedRate.toStringAsFixed(1)}%',
-              hint: '涨停 ${s.limitUp} / 触板 ${s.limitUp + s.brokenUp}',
-              color: AppColors.up,
-              width: 180,
-            ),
-            _tile(
-              '一字板占比',
-              '${s.oneWordRate.toStringAsFixed(1)}%',
-              hint: '一字板 ${s.oneWord} 只',
-              color: AppColors.warn,
-              width: 160,
-            ),
-            _tile(
-              '回封占比',
-              '${s.resumeRate.toStringAsFixed(1)}%',
-              hint: '回封 ${s.resume} 只',
-              color: AppColors.primary,
-              width: 160,
-            ),
-            _tile(
-              '连板占比',
-              '${s.multiBoardRate.toStringAsFixed(1)}%',
-              hint: '连板 ${s.multiBoard} 只 · 最高 ${s.maxBoard} 板',
-              color: AppColors.up,
-              width: 190,
-            ),
-            _tile(
-              '连板梯队',
-              '1板 ${s.boardDist['1'] ?? 0} · 2板 ${s.boardDist['2'] ?? 0} · 3板+ ${s.boardDist['3+'] ?? 0}',
-              hint: '炸板会打断连板',
-              width: 210,
-            ),
-            _tile(
-              '跌停封死率',
-              '${s.downSealedRate.toStringAsFixed(1)}%',
-              hint: '跌停 ${s.limitDown} / 触板 ${s.limitDown + s.brokenDown}',
-              color: AppColors.down,
-              width: 180,
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _tile(String label, String value,
-          {String? hint, Color? color, double width = 160}) =>
-      SizedBox(
-        width: width,
-        child: StatTile(label: label, value: value, hint: hint, color: color),
-      );
-
-  // ---------------- 当前池筛选 + 表格 ----------------
+  // ---------------- 当前池筛选 + 表格（重点） ----------------
 
   Widget _poolSection(LimitPoolsSnapshot snap) {
     final all = poolItems(snap, _pool);
     final specs = buildPoolFilters(snap, _pool);
     final filtered = applyPoolFilter(all, _pool, _filterId);
     final items = searchPoolItems(filtered, _keyword);
-    return SectionCard(
-      title: '${poolLabels[_pool]}（${all.length} 只）',
-      subtitle: _poolSubtitle(_pool),
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: specs.map((f) {
-            final selected = _filterId == f.id;
-            return ChoiceChip(
-              label: Text(
-                '${f.label} ${f.count} · ${f.percent.toStringAsFixed(1)}%',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? AppColors.ink : AppColors.inkSoft,
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: specs.map((f) {
+                    final selected = _filterId == f.id;
+                    final label = f.id == 'all'
+                        ? '${f.label} ${f.count}'
+                        : '${f.label} ${f.count} · ${f.percent.toStringAsFixed(1)}%';
+                    return ChoiceChip(
+                      label: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected
+                              ? AppColors.ink
+                              : AppColors.inkSoft,
+                        ),
+                      ),
+                      selected: selected,
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onSelected: (_) => setState(() => _filterId = f.id),
+                    );
+                  }).toList(),
                 ),
               ),
-              selected: selected,
-              onSelected: (_) => setState(() => _filterId = f.id),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _searchCtrl,
-                decoration: const InputDecoration(
-                  hintText: '搜索名称 / 代码 / 行业',
-                  prefixIcon: Icon(Icons.search, size: 16),
-                  isDense: true,
+              if (_filterId != 'all' || _keyword.trim().isNotEmpty) ...[
+                const SizedBox(width: 10),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '显示 ${items.length} / ${all.length} 只',
+                    style: const TextStyle(
+                        fontSize: 11, color: AppColors.muted),
+                  ),
                 ),
-                onChanged: (v) => setState(() => _keyword = v),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Text('显示 ${items.length} / ${all.length} 只',
-                style:
-                    const TextStyle(fontSize: 11, color: AppColors.muted)),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (items.isEmpty)
-          const EmptyHint(text: '没有符合筛选条件的股票')
-        else
-          _table(snap, items),
-      ],
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (items.isEmpty)
+            const EmptyHint(text: '没有符合筛选条件的股票')
+          else
+            _table(snap, items),
+          const SizedBox(height: 6),
+          Text(
+            _footnote(snap),
+            style: const TextStyle(fontSize: 11, color: AppColors.muted),
+          ),
+        ],
+      ),
     );
   }
 
-  String _poolSubtitle(int pool) {
-    final localNote = _snapshot?.fromEastmoney == true
+  String _footnote(LimitPoolsSnapshot snap) {
+    final local = snap.fromEastmoney
         ? ''
-        : ' · 本地日线近似：无开板次数/封单额/封板时间，回封仅 T 字板记 1 次';
-    switch (pool) {
+        : ' 当前为本地日线近似：无封单额、封板时间与开板次数，回封仅按 T 字板记 1 次。';
+    switch (_pool) {
       case 0:
-        return '连板=连续涨停封板天数（炸板打断连板）；回封次数=开板后重新封板次数；'
-            '排序=连板数→封单额$localNote';
+        return '涨停板＝收盘封在涨停价；连板＝连续封板天数（炸板打断）；回封＝开板后重新封板次数；按连板数→封单额排序。$local';
       case 1:
-        return '盘中触及涨停价但收盘未封住；炸板次数=当日开板次数；昨日连板=昨日封板连板数$localNote';
+        return '涨停炸板＝盘中触及涨停价但收盘未封住；炸板次数＝当日开板次数；昨日连板＝昨日封板连板数。$local';
       case 2:
-        return '收盘封死跌停；连续跌停=连续封死跌停天数；开板次数=跌停被打开后重新封死次数$localNote';
+        return '跌停板＝收盘封在跌停价；连续跌停＝连续封死跌停天数；类型中的回封＝跌停被打开后重新封死次数。$local';
       default:
-        return '盘中触及跌停价但收盘未封死（已剔除地天板）；昨日连跌=此前连续封死跌停天数$localNote';
+        return '跌停炸板＝盘中触及跌停价但收盘未封死（已剔除地天板）；昨日连跌＝此前连续封死跌停天数。$local';
     }
   }
 
@@ -398,7 +532,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     ));
   }
 
-  DataCell _numCell(double? v, {int digits = 2, String suffix = ''}) => DataCell(Text(
+  DataCell _numCell(double? v, {int digits = 2, String suffix = ''}) =>
+      DataCell(Text(
         v == null ? '—' : '${v.toStringAsFixed(digits)}$suffix',
         style: AppTheme.number,
       ));
@@ -411,8 +546,49 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   DataCell _textCell(String s) => DataCell(Text(s.isEmpty ? '—' : s));
 
+  /// 封板时间：首封时间 + 末封时间（相同时只显示一行）。
+  DataCell _timeRangeCell(LimitPoolItem x) {
+    final first = x.firstTime;
+    final last = x.lastTime;
+    if (first.isEmpty && last.isEmpty) return const DataCell(Text('—'));
+    if (first.isEmpty || last.isEmpty || first == last) {
+      return DataCell(Text(first.isEmpty ? last : first,
+          style: AppTheme.number.copyWith(fontSize: 12)));
+    }
+    return DataCell(Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(first, style: AppTheme.number.copyWith(fontSize: 12)),
+        Text('末 $last',
+            style: AppTheme.number
+                .copyWith(fontSize: 10, color: AppColors.muted)),
+      ],
+    ));
+  }
+
   DataCell _timeCell(String t) => DataCell(Text(t.isEmpty ? '—' : t,
       style: AppTheme.number.copyWith(fontSize: 12)));
+
+  /// 收盘价 + 涨跌幅（上下两行，省一列且保留红涨绿跌）。
+  DataCell _priceCell(LimitPoolItem x) {
+    final close = x.close;
+    final pct = x.pctChg;
+    return DataCell(Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(close == null ? '—' : close.toStringAsFixed(2),
+            style: AppTheme.number.copyWith(fontSize: 12)),
+        if (pct != null)
+          Text(signedPct(pct),
+              style: AppTheme.number.copyWith(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: pct >= 0 ? AppColors.up : AppColors.down)),
+      ],
+    ));
+  }
 
   DataCell _pctCell(double? v) => DataCell(Text(
         v == null ? '—' : signedPct(v),
@@ -440,7 +616,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   Widget _tableLimitUp(List<LimitPoolItem> items) {
     return DataTable(
-      columnSpacing: 18,
+      columnSpacing: 14,
+      horizontalMargin: 0,
       headingTextStyle: _headingStyle,
       dataRowMinHeight: 42,
       dataRowMaxHeight: 46,
@@ -448,14 +625,11 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('连板')),
         DataColumn(label: Text('类型')),
-        DataColumn(label: Text('首次封板')),
-        DataColumn(label: Text('最后封板')),
-        DataColumn(label: Text('回封次数')),
+        DataColumn(label: Text('封板时间')),
         DataColumn(label: Text('封单额')),
         DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
-        DataColumn(label: Text('收盘')),
-        DataColumn(label: Text('涨幅')),
+        DataColumn(label: Text('收盘 / 涨幅')),
         DataColumn(label: Text('行业')),
         DataColumn(label: Text('涨停统计')),
       ],
@@ -472,15 +646,11 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
                     : AppColors.primary,
           )),
           DataCell(_ztTypeChip(x)),
-          _timeCell(x.firstTime),
-          _timeCell(x.lastTime),
-          DataCell(Text(x.openTimes == null ? '—' : '${x.openTimes} 次',
-              style: AppTheme.number)),
+          _timeRangeCell(x),
           _amountCell(x.fundWan),
           _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
-          _numCell(x.close),
-          _pctCell(x.pctChg),
+          _priceCell(x),
           _textCell(x.industry),
           _textCell(x.stat),
         ]);
@@ -490,7 +660,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   Widget _tableBrokenUp(List<LimitPoolItem> items) {
     return DataTable(
-      columnSpacing: 18,
+      columnSpacing: 14,
+      horizontalMargin: 0,
       headingTextStyle: _headingStyle,
       dataRowMinHeight: 42,
       dataRowMaxHeight: 46,
@@ -499,9 +670,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('炸板次数')),
         DataColumn(label: Text('昨日连板')),
         DataColumn(label: Text('首次触板')),
-        DataColumn(label: Text('涨停价')),
-        DataColumn(label: Text('收盘')),
-        DataColumn(label: Text('涨幅')),
+        DataColumn(label: Text('收盘 / 涨幅')),
         DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('行业')),
@@ -521,9 +690,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
                   label: prev == 1 ? '昨日首板' : '昨${prev}连板',
                   color: prev >= 2 ? AppColors.up : AppColors.primary)),
           _timeCell(x.firstTime),
-          _numCell(x.limitPrice),
-          _numCell(x.close),
-          _pctCell(x.pctChg),
+          _priceCell(x),
           _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
           _textCell(x.industry),
@@ -535,7 +702,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   Widget _tableLimitDown(List<LimitPoolItem> items) {
     return DataTable(
-      columnSpacing: 18,
+      columnSpacing: 14,
+      horizontalMargin: 0,
       headingTextStyle: _headingStyle,
       dataRowMinHeight: 42,
       dataRowMaxHeight: 46,
@@ -544,12 +712,10 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('连续跌停')),
         DataColumn(label: Text('类型')),
         DataColumn(label: Text('最后封板')),
-        DataColumn(label: Text('开板次数')),
         DataColumn(label: Text('封单额')),
         DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
-        DataColumn(label: Text('收盘')),
-        DataColumn(label: Text('跌幅')),
+        DataColumn(label: Text('收盘 / 跌幅')),
         DataColumn(label: Text('行业')),
       ],
       rows: items.map((x) {
@@ -566,16 +732,14 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         return DataRow(cells: [
           _nameCell(x),
           DataCell(StatusChip(
-              label: '$d 连跌', color: d >= 2 ? AppColors.down : AppColors.muted)),
+              label: '$d 连跌',
+              color: d >= 2 ? AppColors.down : AppColors.muted)),
           DataCell(typeChip),
           _timeCell(x.lastTime),
-          DataCell(Text(x.openTimes == null ? '—' : '${x.openTimes} 次',
-              style: AppTheme.number)),
           _amountCell(x.fundWan),
           _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
-          _numCell(x.close),
-          _pctCell(x.pctChg),
+          _priceCell(x),
           _textCell(x.industry),
         ]);
       }).toList(),
@@ -584,16 +748,15 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   Widget _tableBrokenDown(List<LimitPoolItem> items) {
     return DataTable(
-      columnSpacing: 18,
+      columnSpacing: 14,
+      horizontalMargin: 0,
       headingTextStyle: _headingStyle,
       dataRowMinHeight: 42,
       dataRowMaxHeight: 46,
       columns: const [
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('最低跌幅')),
-        DataColumn(label: Text('跌停价')),
-        DataColumn(label: Text('收盘')),
-        DataColumn(label: Text('涨跌幅')),
+        DataColumn(label: Text('收盘 / 涨跌幅')),
         DataColumn(label: Text('成交额')),
         DataColumn(label: Text('昨日连跌')),
         DataColumn(label: Text('行业')),
@@ -603,9 +766,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         return DataRow(cells: [
           _nameCell(x),
           _pctCell(x.lowPct),
-          _numCell(x.limitPrice),
-          _numCell(x.close),
-          _pctCell(x.pctChg),
+          _priceCell(x),
           _amountCell(x.amountWan),
           DataCell(prev <= 0
               ? const Text('—')

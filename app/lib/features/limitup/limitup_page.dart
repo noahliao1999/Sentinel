@@ -78,26 +78,29 @@ class _LimitUpPageState extends State<LimitUpPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const PageHeader(
+          PageHeader(
             title: '打板池',
-            description: '重点看 涨停板 / 涨停炸板 / 跌停板 / 跌停炸板 四池，可按一字板、回封、连板筛选；'
-                '近期交易日取东方财富盘后榜单，历史日期用本地日线近似；另有自己的观察池记录。',
+            description: '涨停 / 涨停炸板 / 跌停 / 跌停炸板 四池，支持按一字板、回封、连板筛选',
+            trailing: SegmentedButton<int>(
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+              ),
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                    value: 0,
+                    label: Text('真实数据'),
+                    icon: Icon(Icons.insights_outlined, size: 16)),
+                ButtonSegment(
+                    value: 1,
+                    label: Text('我的观察池'),
+                    icon: Icon(Icons.edit_note_outlined, size: 16)),
+              ],
+              selected: {_tab},
+              onSelectionChanged: (v) => setState(() => _tab = v.first),
+            ),
           ),
-          SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(
-                  value: 0,
-                  label: Text('真实数据'),
-                  icon: Icon(Icons.insights_outlined)),
-              ButtonSegment(
-                  value: 1,
-                  label: Text('我的观察池'),
-                  icon: Icon(Icons.edit_note_outlined)),
-            ],
-            selected: {_tab},
-            onSelectionChanged: (v) => setState(() => _tab = v.first),
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 4),
           if (_tab == 0)
             LimitUpMarketView(baseUrl: _baseUrl)
           else

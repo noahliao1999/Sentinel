@@ -195,45 +195,65 @@ class StatusChip extends StatelessWidget {
   }
 }
 
-/// 桌面端统一页头：上方小标签 + 标题 + 描述。
+/// 桌面端统一页头：上方小标签 + 标题 + 描述；右侧可放分段切换等操作。
 class PageHeader extends StatelessWidget {
-  const PageHeader({super.key, required this.title, required this.description});
+  const PageHeader({
+    super.key,
+    required this.title,
+    required this.description,
+    this.trailing,
+  });
 
   final String title;
   final String description;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              width: 18,
-              height: 2,
-              color: AppColors.primary,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 18,
+                      height: 2,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    const Text('SENTINEL / 哨兵',
+                        style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.2,
+                            color: AppColors.primary)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(title,
+                    style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.ink)),
+                const SizedBox(height: 6),
+                Text(description,
+                    style: const TextStyle(
+                        fontSize: 12, color: AppColors.muted, height: 1.4)),
+              ],
             ),
-            const SizedBox(width: 8),
-            const Text('SENTINEL / 哨兵',
-                style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
-                    color: AppColors.primary)),
+          ),
+          if (trailing != null) ...[
+            const SizedBox(width: 16),
+            trailing!,
           ],
-        ),
-        const SizedBox(height: 10),
-        Text(title,
-            style: const TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                color: AppColors.ink)),
-        const SizedBox(height: 6),
-        Text(description,
-            style: const TextStyle(fontSize: 12, color: AppColors.muted, height: 1.4)),
-        const SizedBox(height: 20),
-      ],
+        ],
+      ),
     );
   }
 }
