@@ -1,0 +1,64 @@
+"""API 集成测试：用 FastAPI TestClient，注入假数据，不读真实文件。"""
+
+from datetime import date
+from unittest.mock import MagicMock
+
+import pandas as pd
+from fastapi.testclient import TestClient
+
+from backend.app.main import app
+from backend.app.services import backtest_service as bs_module
+
+client = TestClient(app)
+
+
+def make_frame():
+    rows = []
+    start = date(2025, 1, 1)
+    for i in range(20):
+        d = date.fromordinal(start.toordinal() + i)
+        base = 8.0 + i * 0.05
+        rows.append({
+            "ts_code": "000001.SZ", "trade_date": d,
+            "open": base, "high": base + 0.3, "low": base - 0.3, "close": base,
+        })
+    return pd.DataFrame(rows)
+
+
+def test_health():
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok"}
+
+
+def test_strategy_params_endpoint():
+    r = client.get("/api/v1/strategy/params")
+    assert r.status_code == 200
+    groups = r.json()["groups"]
+    assert len(groups) == 5
+    assert all(g["fields"] for g in groups)
+    # 每项都带大白话标签
+    assert all(f["label"] for g in groups for f in g["fields"])
+
+
+def test_backtest_run_endpoint(monkeypatch):
+    fake = MagicMock()
+    fake.daily.return_value = make_frame()
+    monkeypatch.setattr(bs_module, "DataService", lambda: fake)
+    r = client.post("/api/v1/backtest/run", json={
+        "start": "2025-01-01", "end": "2025-01-20",
+    })
+    assert r.status_code == 200
+    body = r.json()
+    assert "metrics" in body and "equity_curve" in body and "trades" in body
+    assert body["metrics"]["initial_cash"] == 1_000_000.0
+
+
+def test_backtest_run_no_data_returns_400(monkeypatch):
+    fake = MagicMock()
+    fake.daily.return_value = pd.DataFrame()
+    monkeypatch.setattr(bs_module, "DataService", lambda: fake)
+    r = client.post("/api/v1/backtest/run", json={
+        "start": "2025-01-01", "end": "2025-01-20",
+    })
+    assert r.status_code == 400
