@@ -358,3 +358,37 @@ def leaders_list(day: date, limit: int = 40) -> dict:
         "note": "基于本地真实日线与 Tushare 行业分类计算；龙头=行业内当日涨幅第一（附连板数/板块涨停家数/5日强度）；行业均涨幅为近似；非实时行情",
         "sectors": sectors[:limit],
     }
+
+
+def latest_quotes(codes: list[str], day: date | None = None) -> dict:
+    """指定股票在最近数据日的收盘价与涨跌幅（供资金管理估值用）。
+
+    只读本地日线，非实时行情。找不到的代码不返回，前端保留原值。
+    """
+    days = available_trading_days()
+    target = day or (date.fromisoformat(days[-1]) if days else None)
+    if target is None:
+        return {"date": None, "source": "local_daily", "note": "本地暂无日线数据", "items": {}}
+    frame = _day_frame(target)
+    wanted = [c.strip() for c in (codes or []) if str(c).strip()]
+    if frame.empty or not wanted:
+        return {"date": target.isoformat(), "source": "local_daily",
+                "note": "本地日线最新收盘价，非实时行情", "items": {}}
+    names = _name_map()
+    sub = frame[frame["ts_code"].astype(str).isin(wanted)]
+    items: dict[str, dict] = {}
+    for row in sub.itertuples():
+        try:
+            items[row.ts_code] = {
+                "close": round(float(row.close), 2),
+                "pct_chg": round(float(row.pct_chg), 2),
+                "name": names.get(row.ts_code, ""),
+            }
+        except (TypeError, ValueError):
+            continue
+    return {
+        "date": target.isoformat(),
+        "source": "local_daily",
+        "note": "本地日线最新收盘价，非实时行情",
+        "items": items,
+    }

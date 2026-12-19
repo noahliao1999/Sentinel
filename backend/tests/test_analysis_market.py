@@ -184,3 +184,26 @@ def test_limitup_list_reports_broken_and_max_board():
     assert result["limit_up_total"] == 2
     assert result["broken_count"] == 1 and result["broken_rate"] == 50.0
     assert result["max_board"] == 1
+
+
+def test_latest_quotes_returns_close_and_pct():
+    day = date(2025, 3, 3)
+    df = frame_for(day, [
+        {"ts_code": "000001.SZ", "close": 12.34, "pct_chg": 2.5},
+        {"ts_code": "600000.SH", "close": 8.0, "pct_chg": -1.0},
+    ])
+    with patch.object(market, "available_trading_days", return_value=["2025-02-28", "2025-03-03"]), \
+         patch.object(market, "_day_frame", return_value=df), \
+         patch.object(market, "_name_map", return_value={"000001.SZ": "平安银行"}):
+        out = market.latest_quotes(["000001.SZ", "999999.SZ"])
+    assert out["date"] == "2025-03-03"
+    assert set(out["items"]) == {"000001.SZ"}
+    assert out["items"]["000001.SZ"]["close"] == 12.34
+    assert out["items"]["000001.SZ"]["pct_chg"] == 2.5
+    assert out["items"]["000001.SZ"]["name"] == "平安银行"
+    assert "非实时" in out["note"]
+
+
+def test_quotes_api_requires_codes():
+    r = client.get("/api/v1/analysis/market/quotes")
+    assert r.status_code == 400

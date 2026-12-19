@@ -102,3 +102,17 @@ def market_sentiment(day: date | None = None, recent: int = 10, ma_window: int =
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"计算市场情绪失败：{exc}")
+
+
+@router.get("/market/quotes")
+def market_quotes(codes: str = "", day: date | None = None):
+    """按本地日线最新收盘价给持仓估值：codes 用逗号分隔，如 000001.SZ,600000.SH。"""
+    wanted = [c.strip() for c in codes.split(",") if c.strip()]
+    if not wanted:
+        raise HTTPException(status_code=400, detail="codes 不能为空")
+    if len(wanted) > 200:
+        raise HTTPException(status_code=400, detail="一次最多查询 200 只股票")
+    try:
+        return market.latest_quotes(wanted, day)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"读取行情失败：{exc}")
