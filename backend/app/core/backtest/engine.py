@@ -77,6 +77,13 @@ class BacktestEngine:
         total = len(days)
         equity_curve: list[DailyEquity] = []
 
+        # 账户级风控状态：单笔止损只能防一次亏太多，账户级熔断才能防连续小亏叠加。
+        peak_equity = self.initial_cash
+        halted = False            # 账户止损触发后，剩余区间不再开新仓
+        last_entry_day: date | None = None
+        last_loss_day: date | None = None
+        risk = self.params.risk
+
         # 性能关键 2：按日建 {code: bar} 索引，避免每天对持仓票做布尔扫描
         for idx, day in enumerate(days, start=1):
             today = by_day[day]
@@ -93,15 +100,44 @@ class BacktestEngine:
                 )
                 if exit_reason:
                     self._close_position(account, pos, exit_reason, exit_price, day)
+                    if account.trades and account.trades[-1].pnl <= 0:
+                        last_loss_day = day
 
-            # 买入：直接查批量筛选结果，O(1)
-            for code, bar in bars.items():
-                if code in account.positions or (code, day) not in passed:
-                    continue
-                close = float(bar.close)
-                if close <= 0:
-                    continue
-                self._open_position(account, code, day, close, None)
+            # 账户级止损：权益从历史最高点回撤超过阈值 → 全部平仓并停止开新仓
+            mark = {code: float(bars[code].close) for code in account.positions if code in bars}
+            equity_now = account.total_equity(mark)
+            peak_equity = max(peak_equity, equity_now)
+            if (not halted and risk.account_stop_pct > 0 and
+                    equity_now <= peak_equity * (1 - risk.account_stop_pct / 100.0)):
+                for code, pos in list(account.positions.items()):
+                    bar = bars.get(code)
+                    if bar is not None:
+                        self._close_position(
+                            account, pos, "账户止损",
+                            self._sell_exec_price(float(bar.close)), day,
+                        )
+                halted = True
+
+            # 买入：出手要少 —— 持仓上限 + 两次买入间隔 + 亏损后冷静期
+            can_buy = (not halted and
+                       len(account.positions) < risk.max_open_positions)
+            if can_buy and last_entry_day is not None:
+                can_buy = (day - last_entry_day).days >= risk.min_days_between_entries
+            if can_buy and last_loss_day is not None:
+                can_buy = (day - last_loss_day).days >= risk.cooldown_days_after_loss
+
+            if can_buy:
+                for code, bar in bars.items():
+                    if code in account.positions or (code, day) not in passed:
+                        continue
+                    close = float(bar.close)
+                    if close <= 0:
+                        continue
+                    cash_before = account.cash
+                    self._open_position(account, code, day, close, None)
+                    if account.cash < cash_before:  # 真的开成了仓
+                        last_entry_day = day
+                        break
 
             # 记录当日权益：用收盘价给持仓估值
             prices = {code: float(bars[code].close) for code in account.positions

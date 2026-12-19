@@ -83,6 +83,22 @@ class RiskParams(BaseModel):
         default=10, gt=0,
         json_schema_extra=_help("最多持有天数，到期没涨就退"),
     )
+    max_open_positions: int = Field(
+        default=1, ge=1,
+        json_schema_extra=_help("同时最多拿几只票（越少出手越谨慎）"),
+    )
+    min_days_between_entries: int = Field(
+        default=10, ge=0,
+        json_schema_extra=_help("两次买入至少隔几天（等待机会，不要天天买）"),
+    )
+    cooldown_days_after_loss: int = Field(
+        default=20, ge=0,
+        json_schema_extra=_help("亏一笔后冷静几天再出手（避免连续追单）"),
+    )
+    account_stop_pct: float = Field(
+        default=10.0, ge=0,
+        json_schema_extra=_help("账户总资金从最高点亏到这个比例就停手，卖掉持仓不再买（0=关掉）"),
+    )
 
 
 class StrategyParams(BaseModel):

@@ -142,8 +142,14 @@ def test_optimized_engine_matches_reference():
                      "open": p2, "high": p2 + 0.05, "low": p2 - 0.05, "close": p2})
     df = pd.DataFrame(rows)
 
-    ref_curve, ref_trades = _reference_run(df)
-    new = BacktestEngine().run(df)
+    # 参照实现没有新加的"少出手/账户熔断"限制，测试时用宽松参数关闭它们
+    loose = RiskParams(
+        max_open_positions=99, min_days_between_entries=0,
+        cooldown_days_after_loss=0, account_stop_pct=0,
+    )
+    params = StrategyParams(risk=loose)
+    ref_curve, ref_trades = _reference_run(df, params)
+    new = BacktestEngine(params=params).run(df)
 
     assert [e.equity for e in new.equity_curve] == [e.equity for e in ref_curve]
     assert [(t.ts_code, t.buy_date, t.sell_date, round(t.pnl, 6)) for t in new.trades] == \
@@ -201,3 +207,68 @@ def test_precomputed_passed_set_used():
     auto = engine.run(df)
     manual = engine.run(df, passed=passed_set(df, engine.params))
     assert [e.equity for e in auto.equity_curve] == [e.equity for e in manual.equity_curve]
+
+
+def _two_stock_frame(days=6):
+    rows = []
+    start = date(2025, 1, 1)
+    for i in range(days):
+        d = date.fromordinal(start.toordinal() + i)
+        for code, price in [("000001.SZ", 10.0), ("000002.SZ", 20.0)]:
+            rows.append({"ts_code": code, "trade_date": d,
+                         "open": price, "high": price + 0.1,
+                         "low": price - 0.1, "close": price})
+    return pd.DataFrame(rows)
+
+
+def test_max_open_positions_limits_trades():
+    """同时最多持 1 只：同一天有两个信号也只买一只。"""
+    from backend.app.core.strategy.params import RiskParams
+    df = _two_stock_frame()
+    d1 = date(2025, 1, 1)
+    passed = {("000001.SZ", d1), ("000002.SZ", d1)}
+    params = StrategyParams(risk=RiskParams(
+        max_open_positions=1, min_days_between_entries=0,
+        cooldown_days_after_loss=0, account_stop_pct=0, max_hold_days=2,
+    ))
+    result = BacktestEngine(params=params).run(df, passed=passed)
+    assert len(result.trades) == 1
+
+
+def test_min_interval_prevents_frequent_entries():
+    """两次买入至少隔 N 天：天天有信号也不会天天买。"""
+    from backend.app.core.strategy.params import RiskParams
+    df = _two_stock_frame()
+    passed = set()
+    for i in range(6):
+        passed.add(("000001.SZ", date.fromordinal(date(2025, 1, 1).toordinal() + i)))
+    params = StrategyParams(risk=RiskParams(
+        max_open_positions=1, min_days_between_entries=10,
+        cooldown_days_after_loss=0, account_stop_pct=0, max_hold_days=2,
+    ))
+    result = BacktestEngine(params=params).run(df, passed=passed)
+    assert len(result.trades) == 1
+
+
+def test_account_stop_liquidates_and_halts():
+    """账户回撤超过阈值：全部平仓，且之后不再开仓。"""
+    from backend.app.core.strategy.params import RiskParams
+    rows = []
+    start = date(2025, 1, 1)
+    for i in range(5):
+        d = date.fromordinal(start.toordinal() + i)
+        price = 10.0 if i == 0 else 7.0
+        rows.append({"ts_code": "000001.SZ", "trade_date": d,
+                     "open": price, "high": price + 0.1,
+                     "low": price - 0.1, "close": price})
+    df = pd.DataFrame(rows)
+    all_days = set(df["trade_date"])
+    passed = {("000001.SZ", d) for d in all_days}
+    params = StrategyParams(risk=RiskParams(
+        max_open_positions=1, min_days_between_entries=0,
+        cooldown_days_after_loss=0, account_stop_pct=10,
+        stop_loss_pct=50, take_profit_pct=100, max_hold_days=100,
+    ))
+    result = BacktestEngine(params=params).run(df, passed=passed)
+    assert len(result.trades) == 1
+    assert result.trades[0].exit_reason == "账户止损"
