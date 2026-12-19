@@ -9,7 +9,7 @@ class MarketRepository {
 
   /// 本地已有的交易日列表（升序）。
   Future<List<String>> tradingDays() async {
-    final data = await _api.get('/analysis/market/days');
+    final data = await _api.get('/api/v1/analysis/market/days');
     return (data['days'] as List? ?? []).map((e) => e.toString()).toList();
   }
 
@@ -17,7 +17,7 @@ class MarketRepository {
       data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
 
   Future<LimitUpSnapshot> limitUp({String? day, int limit = 60}) async {
-    final data = await _api.get('/analysis/market/limitup', query: {
+    final data = await _api.get('/api/v1/analysis/market/limitup', query: {
       if (day != null) 'day': day,
       'limit': '$limit',
     });
@@ -25,7 +25,7 @@ class MarketRepository {
   }
 
   Future<LeadersSnapshot> leaders({String? day, int limit = 40}) async {
-    final data = await _api.get('/analysis/market/leaders', query: {
+    final data = await _api.get('/api/v1/analysis/market/leaders', query: {
       if (day != null) 'day': day,
       'limit': '$limit',
     });
