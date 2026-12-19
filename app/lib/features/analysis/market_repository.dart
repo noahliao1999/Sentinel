@@ -41,6 +41,17 @@ class MarketRepository {
     });
     return SentimentSnapshot.fromJson(_asMap(data));
   }
+
+  /// 打板四池：涨停板 / 涨停炸板 / 跌停板 / 跌停炸板。
+  /// 近期交易日优先东财榜单（含连板数、开板/回封次数、封板时间、封单额）；
+  /// 历史日期或网络失败退回本地日线近似（fromEastmoney=false）。
+  Future<LimitPoolsSnapshot> limitPools({String? day, bool refresh = false}) async {
+    final data = await _api.get('/api/v1/analysis/market/limitpools', query: {
+      if (day != null) 'day': day,
+      if (refresh) 'refresh': 'true',
+    });
+    return LimitPoolsSnapshot.fromJson(_asMap(data));
+  }
 }
 
 /// 单日情绪快照（用于最近 N 天表）。
@@ -201,6 +212,188 @@ class LimitUpItem {
         amountWan: (json['amount'] as num?)?.toDouble() ?? 0,
         boards: (json['boards'] as num?)?.toInt() ?? 1,
         firstLimitDay: json['first_limit_day']?.toString() ?? '',
+      );
+}
+
+/// 打板四池快照（涨停板 / 涨停炸板 / 跌停板 / 跌停炸板）。
+class LimitPoolsSnapshot {
+  LimitPoolsSnapshot({
+    required this.date,
+    required this.source,
+    required this.fromEastmoney,
+    required this.note,
+    required this.summary,
+    required this.limitUp,
+    required this.brokenUp,
+    required this.limitDown,
+    required this.brokenDown,
+  });
+
+  final String date;
+  final String source;
+  final bool fromEastmoney; // true=东财榜单（含封单额/开板次数/封板时间）
+  final String note;
+  final LimitPoolSummary summary;
+  final List<LimitPoolItem> limitUp;
+  final List<LimitPoolItem> brokenUp;
+  final List<LimitPoolItem> limitDown;
+  final List<LimitPoolItem> brokenDown;
+
+  factory LimitPoolsSnapshot.fromJson(Map<String, dynamic> json) {
+    List<LimitPoolItem> parse(String key) => ((json[key] as List?) ?? [])
+        .whereType<Map>()
+        .map((e) => LimitPoolItem.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    return LimitPoolsSnapshot(
+      date: dateLabel(json['date']),
+      source: json['source']?.toString() ?? 'local_daily',
+      fromEastmoney: json['from_eastmoney'] == true,
+      note: json['note']?.toString() ?? '',
+      summary: LimitPoolSummary.fromJson(
+          Map<String, dynamic>.from(json['summary'] as Map? ?? {})),
+      limitUp: parse('limit_up'),
+      brokenUp: parse('broken_up'),
+      limitDown: parse('limit_down'),
+      brokenDown: parse('broken_down'),
+    );
+  }
+}
+
+class LimitPoolSummary {
+  LimitPoolSummary({
+    required this.limitUp,
+    required this.brokenUp,
+    required this.limitDown,
+    required this.brokenDown,
+    required this.upSealedRate,
+    required this.downSealedRate,
+    required this.oneWord,
+    required this.oneWordRate,
+    required this.resume,
+    required this.resumeRate,
+    required this.multiBoard,
+    required this.multiBoardRate,
+    required this.maxBoard,
+    required this.boardDist,
+  });
+
+  final int limitUp;
+  final int brokenUp;
+  final int limitDown;
+  final int brokenDown;
+  final double upSealedRate; // 涨停封板率 = 涨停板/(涨停板+涨停炸板)
+  final double downSealedRate; // 跌停封死率
+  final int oneWord;
+  final double oneWordRate;
+  final int resume;
+  final double resumeRate;
+  final int multiBoard;
+  final double multiBoardRate;
+  final int maxBoard;
+  final Map<String, int> boardDist;
+
+  factory LimitPoolSummary.fromJson(Map<String, dynamic> json) {
+    final dist = <String, int>{};
+    final rawDist = json['board_dist'];
+    if (rawDist is Map) {
+      rawDist.forEach((k, v) => dist[k.toString()] = asInt(v));
+    }
+    return LimitPoolSummary(
+      limitUp: asInt(json['limit_up']),
+      brokenUp: asInt(json['broken_up']),
+      limitDown: asInt(json['limit_down']),
+      brokenDown: asInt(json['broken_down']),
+      upSealedRate: asDouble(json['up_sealed_rate']),
+      downSealedRate: asDouble(json['down_sealed_rate']),
+      oneWord: asInt(json['one_word']),
+      oneWordRate: asDouble(json['one_word_rate']),
+      resume: asInt(json['resume']),
+      resumeRate: asDouble(json['resume_rate']),
+      multiBoard: asInt(json['multi_board']),
+      multiBoardRate: asDouble(json['multi_board_rate']),
+      maxBoard: asInt(json['max_board']),
+      boardDist: dist,
+    );
+  }
+}
+
+class LimitPoolItem {
+  LimitPoolItem({
+    required this.code,
+    required this.tsCode,
+    required this.name,
+    required this.industry,
+    this.close,
+    this.pctChg,
+    this.amountWan,
+    this.turnoverRate,
+    this.floatMvYi,
+    this.limitPrice,
+    this.fundWan,
+    this.firstTime = '',
+    this.lastTime = '',
+    this.openTimes,
+    this.boards,
+    this.days,
+    this.stat = '',
+    this.oneWord = false,
+    this.tWord = false,
+    this.prevBoards,
+    this.prevDownStreak,
+    this.lowPct,
+  });
+
+  final String code;
+  final String tsCode;
+  final String name;
+  final String industry;
+  final double? close;
+  final double? pctChg;
+  final double? amountWan;
+  final double? turnoverRate;
+  final double? floatMvYi;
+  final double? limitPrice;
+  final double? fundWan;
+  final String firstTime;
+  final String lastTime;
+  final int? openTimes;
+  final int? boards;
+  final int? days;
+  final String stat;
+  final bool oneWord;
+  final bool tWord;
+  final int? prevBoards;
+  final int? prevDownStreak;
+  final double? lowPct;
+
+  String get displayName => name.isNotEmpty ? name : code;
+
+  static double? _d(dynamic v) => v == null ? null : asDouble(v);
+  static int? _i(dynamic v) => v == null ? null : asInt(v);
+
+  factory LimitPoolItem.fromJson(Map<String, dynamic> json) => LimitPoolItem(
+        code: json['code']?.toString() ?? '',
+        tsCode: json['ts_code']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        industry: json['industry']?.toString() ?? '',
+        close: _d(json['close']),
+        pctChg: _d(json['pct_chg']),
+        amountWan: _d(json['amount_wan']),
+        turnoverRate: _d(json['turnover_rate']),
+        floatMvYi: _d(json['float_mv_yi']),
+        limitPrice: _d(json['limit_price']),
+        fundWan: _d(json['fund_wan']),
+        firstTime: json['first_time']?.toString() ?? '',
+        lastTime: json['last_time']?.toString() ?? '',
+        openTimes: _i(json['open_times']),
+        boards: _i(json['boards']),
+        days: _i(json['days']),
+        stat: json['stat']?.toString() ?? '',
+        oneWord: json['one_word'] == true,
+        tWord: json['t_word'] == true,
+        prevBoards: _i(json['prev_boards']),
+        prevDownStreak: _i(json['prev_down_streak']),
+        lowPct: _d(json['low_pct']),
       );
 }
 

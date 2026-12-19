@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 
 from data.service import DataService
 
-from ...core.analysis import market, sentiment
+from ...core.analysis import limit_pools, market, sentiment
 from ...services.token_store import load_token
 
 router = APIRouter(prefix="/analysis", tags=["分析"])
@@ -130,3 +130,19 @@ def market_watch(codes: str = "", day: date | None = None):
         return market.watch_quotes(wanted, day)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"读取行情失败：{exc}")
+
+
+@router.get("/market/limitpools")
+def market_limitpools(day: date | None = None, refresh: bool = False):
+    """打板四池：涨停板 / 涨停炸板 / 跌停板 / 跌停炸板 + 封板率/一字板/回封/连板占比。
+
+    近期交易日优先取东方财富盘后榜单（含连板数、开板/回封次数、封板时间、封单额），
+    历史日期或网络失败退回本地日线近似；refresh=true 强制重新抓取。默认最近数据日。
+    """
+    target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
+    try:
+        return limit_pools.pools(target, refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"读取打板池失败：{exc}")

@@ -33,7 +33,9 @@ from ..backtest.adjust import with_adjusted
 INDUSTRY_FILE = "industry.csv"
 
 # 分析只用到这些列，读整年时按需读取，避免加载无关列
-_DAY_COLS = ["trade_date", "ts_code", "pct_chg", "close", "high", "amount"]
+# open/low/pre_close 供打板四池判定一字板、T字板、跌停炸板与涨跌停价
+_DAY_COLS = ["trade_date", "ts_code", "pct_chg", "close", "high", "low", "open",
+             "pre_close", "amount"]
 _MIN_STOCKS_PER_DAY = 100  # 低于此数量的日期视为脏数据（拉数异常产生的周末单条）
 
 

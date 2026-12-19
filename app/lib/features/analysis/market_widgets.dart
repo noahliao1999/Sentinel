@@ -62,7 +62,12 @@ abstract class MarketDataState<T extends StatefulWidget> extends State<T> {
     await reload();
   }
 
-  Widget buildControls({required String label}) {
+  Widget buildControls({
+    required String label,
+    String actionLabel = '刷新',
+    String actionLoadingLabel = '加载中…',
+    VoidCallback? onAction,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -85,9 +90,14 @@ abstract class MarketDataState<T extends StatefulWidget> extends State<T> {
             ),
             const SizedBox(width: 10),
             FilledButton.icon(
-              onPressed: loading ? null : reload,
-              icon: const Icon(Icons.refresh, size: 16),
-              label: const Text('刷新'),
+              onPressed: loading ? null : (onAction ?? reload),
+              icon: loading
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.refresh, size: 16),
+              label: Text(loading ? actionLoadingLabel : actionLabel),
             ),
           ],
         ),

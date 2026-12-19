@@ -79,8 +79,9 @@ class _LimitUpPageState extends State<LimitUpPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const PageHeader(
-            title: '打板观察池',
-            description: '真实涨停/连板数据由本地日线计算；也可记录自己的候选与计划价位。',
+            title: '打板池',
+            description: '重点看 涨停板 / 涨停炸板 / 跌停板 / 跌停炸板 四池，可按一字板、回封、连板筛选；'
+                '近期交易日取东方财富盘后榜单，历史日期用本地日线近似；另有自己的观察池记录。',
           ),
           SegmentedButton<int>(
             segments: const [
