@@ -91,3 +91,39 @@ def test_pull_start_returns_task_id(monkeypatch):
     r = client.post("/api/v1/data/pull", json={"token": "fake", "years": 1})
     assert r.status_code == 200
     assert r.json()["task_id"] == "t123"
+
+
+
+def test_backtest_async_start_and_status(monkeypatch):
+    """异步回测：提交返回 task_id，轮询能看到进度与日志，完成后能取报告。"""
+    import time as _t
+    from backend.app.api.v1 import backtest as bt_module
+    from backend.app.services.backtest_service import BacktestService
+
+    fake_data = MagicMock()
+    fake_data.daily.return_value = make_frame()
+    svc = BacktestService(fake_data)
+    task_svc = bt_module.BacktestTaskService(svc)
+    monkeypatch.setattr(bt_module, "_task_service", task_svc)
+
+    r = client.post("/api/v1/backtest/start", json={
+        "start": "2025-01-01", "end": "2025-01-20",
+    })
+    assert r.status_code == 200
+    tid = r.json()["task_id"]
+
+    for _ in range(50):
+        s = client.get(f"/api/v1/backtest/status/{tid}").json()
+        if s["status"] in ("done", "error"):
+            break
+        _t.sleep(0.05)
+    assert s["status"] == "done", s
+    assert s["logs"] and "完成" in s["logs"][-1]
+
+    rep = client.get(f"/api/v1/backtest/report/{tid}")
+    assert rep.status_code == 200
+    assert "metrics" in rep.json()
+
+
+def test_backtest_status_unknown():
+    assert client.get("/api/v1/backtest/status/nope").status_code == 404

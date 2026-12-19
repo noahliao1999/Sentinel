@@ -22,17 +22,22 @@ class BacktestService:
     def __init__(self, data_service: DataService | None = None):
         self._data = data_service or DataService()
 
-    def run(self, start: date, end: date, params: StrategyParams | None = None) -> BacktestReport:
+    def run(self, start: date, end: date, params: StrategyParams | None = None,
+            on_progress=None) -> BacktestReport:
         params = params or StrategyParams()
 
         # 1. 取数（经数据服务，引擎不直接读文件）
+        if on_progress:
+            on_progress(0, 0, "正在加载历史数据…")
         frame = self._data.daily(start, end)
         if frame.empty:
             raise ValueError("所选区间没有数据，请先用 pull 命令拉取日线")
+        if on_progress:
+            on_progress(0, 0, f"已加载 {len(frame)} 条日线，开始筛选与撮合…")
 
         # 2. 跑引擎
         engine = BacktestEngine(params=params)
-        result = engine.run(frame)
+        result = engine.run(frame, on_progress=on_progress)
 
         # 3. 指标
         report_metrics = BacktestMetrics(
