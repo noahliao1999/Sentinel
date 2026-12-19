@@ -6,6 +6,7 @@ import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
+import 'odds_page.dart';
 import 'quant_models.dart';
 import 'quant_repository.dart';
 import 'report_page.dart';
@@ -348,6 +349,25 @@ class _QuantPageState extends State<QuantPage> {
                   onPressed: _busy || _backtestTaskId != null ? null : _startBacktest,
                   icon: const Icon(Icons.play_arrow),
                   label: const Text('开始回测'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          SectionCard(
+            title: '④ 出手胜率',
+            subtitle: '看今日符合策略的票，历史上同类信号赢面多大；与回测互补',
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => OddsPage(api: _api, groups: _groups),
+                    ),
+                  ),
+                  icon: const Icon(Icons.insights, size: 18),
+                  label: const Text('查看出手胜率'),
                 ),
               ),
             ],

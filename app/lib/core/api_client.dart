@@ -29,11 +29,12 @@ class ApiClient {
     return Uri.parse('$base$path').replace(queryParameters: query);
   }
 
-  Future<dynamic> get(String path, {Map<String, String>? query}) =>
-      _send('GET', path, query: query);
+  Future<dynamic> get(String path,
+          {Map<String, String>? query, Duration? timeout}) =>
+      _send('GET', path, query: query, timeout: timeout);
 
-  Future<dynamic> post(String path, {Object? body}) =>
-      _send('POST', path, body: body);
+  Future<dynamic> post(String path, {Object? body, Duration? timeout}) =>
+      _send('POST', path, body: body, timeout: timeout);
 
   Future<dynamic> put(String path, {Object? body}) =>
       _send('PUT', path, body: body);
@@ -45,13 +46,15 @@ class ApiClient {
     String path, {
     Map<String, String>? query,
     Object? body,
+    Duration? timeout,
   }) async {
     try {
       final request = http.Request(method, _uri(path, query))
         ..headers.addAll(const {'Content-Type': 'application/json'})
         ..body = body == null ? '' : jsonEncode(body);
-      final streamed =
-          await _client.send(request).timeout(const Duration(seconds: 30));
+      final streamed = await _client
+          .send(request)
+          .timeout(timeout ?? const Duration(seconds: 30));
       final response = await http.Response.fromStream(streamed);
 
       if (response.statusCode >= 200 && response.statusCode < 300) {

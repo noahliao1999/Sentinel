@@ -1,4 +1,5 @@
 import '../../core/api_client.dart';
+import 'odds_models.dart';
 import 'quant_models.dart';
 
 /// 与 H5 完全共用 /api/v1 下的接口，本模块不引入任何新后端路由。
@@ -73,5 +74,31 @@ class QuantRepository {
   Future<BacktestReport> backtestReport(String taskId) async {
     final data = await _api.get('/api/v1/backtest/report/$taskId') as Map;
     return BacktestReport.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  /// 可选的目标交易日列表（出手胜率用）。
+  Future<List<String>> signalOddsDays() async {
+    final data = await _api.get('/api/v1/analysis/signal-odds/days') as Map;
+    final days = (data['days'] as List?) ?? const [];
+    return days.map((e) => e.toString()).toList();
+  }
+
+  /// 目标日候选股 + 每只票历史同类信号的胜率/盈亏比/样本数。
+  /// 3 年回溯约十几秒，单独放宽超时。
+  Future<SignalOddsReport> signalOdds({
+    String? day,
+    Map<String, dynamic>? params,
+    int lookbackDays = 1095,
+  }) async {
+    final data = await _api.post(
+      '/api/v1/analysis/signal-odds',
+      body: {
+        if (day != null) 'day': day,
+        if (params != null) 'params': params,
+        'lookback_days': lookbackDays,
+      },
+      timeout: const Duration(seconds: 120),
+    ) as Map;
+    return SignalOddsReport.fromJson(Map<String, dynamic>.from(data));
   }
 }
