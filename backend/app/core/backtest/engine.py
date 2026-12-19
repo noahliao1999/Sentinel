@@ -140,48 +140,58 @@ class BacktestEngine:
         last_loss_day: date | None = None
         risk = self.params.risk
 
-        # 性能关键 2：按日建 {code: bar} 索引，避免每天对持仓票做布尔扫描
+        # 性能关键 2：当日 {code: bar} 索引按需构建——只在「有持仓要检查卖出/估值」
+        # 或「当日可开新仓」时才构造；空仓且不能买的日子跳过，避免每天把全市场
+        # 5000 行转成 Python 对象（5 年数据可省 70%+ 的模拟耗时）。
         for idx, day in enumerate(days, start=1):
             today = by_day[day]
-            bars = {row.ts_code: row for row in today.itertuples(index=False)}
+            bars: dict | None = None
 
             # 先处理持仓卖出（用当日 bar 的最高/最低/收盘价）
-            for code, pos in list(account.positions.items()):
-                bar = bars.get(code)
-                if bar is None:
-                    continue
-                pos.hold_days += 1
-                # 跌停封死卖不掉：顺延到下一交易日再试（不能假装成交）
-                if self._sealed_down(bar, code):
-                    if self._on_log:
-                        self._on_log(f"{day} {code} 跌停封死，卖不出，顺延至下一交易日")
-                    continue
-                # 移动止损：用截至昨日的持仓最高价上移止损线，避免用到今日盘中信息
-                if risk.trailing_stop_pct > 0 and pos.peak_price > 0:
-                    trail = pos.peak_price * (1 - risk.trailing_stop_pct / 100.0)
-                    if trail > pos.stop_loss_price:
-                        pos.stop_loss_price = trail
-                exit_reason, exit_price = self._check_exit(
-                    pos,
-                    pd.Series({"open": bar.open, "high": bar.high,
-                               "low": bar.low, "close": bar.close}),
-                    support=supports.get((code, day)),
-                )
-                if exit_reason:
-                    self._close_position(account, pos, exit_reason, exit_price, day)
-                    if account.trades and account.trades[-1].pnl <= 0:
-                        last_loss_day = day
-                else:
-                    pos.peak_price = max(pos.peak_price, float(bar.high))
+            if account.positions:
+                bars = {row.ts_code: row for row in today.itertuples(index=False)}
+                for code, pos in list(account.positions.items()):
+                    bar = bars.get(code)
+                    if bar is None:
+                        continue
+                    pos.hold_days += 1
+                    # 跌停封死卖不掉：顺延到下一交易日再试（不能假装成交）
+                    if self._sealed_down(bar, code):
+                        if self._on_log:
+                            self._on_log(f"{day} {code} 跌停封死，卖不出，顺延至下一交易日")
+                        continue
+                    # 移动止损：用截至昨日的持仓最高价上移止损线，避免用到今日盘中信息
+                    if risk.trailing_stop_pct > 0 and pos.peak_price > 0:
+                        trail = pos.peak_price * (1 - risk.trailing_stop_pct / 100.0)
+                        if trail > pos.stop_loss_price:
+                            pos.stop_loss_price = trail
+                    exit_reason, exit_price = self._check_exit(
+                        pos,
+                        pd.Series({"open": bar.open, "high": bar.high,
+                                   "low": bar.low, "close": bar.close}),
+                        support=supports.get((code, day)),
+                    )
+                    if exit_reason:
+                        self._close_position(account, pos, exit_reason, exit_price, day)
+                        if account.trades and account.trades[-1].pnl <= 0:
+                            last_loss_day = day
+                    else:
+                        pos.peak_price = max(pos.peak_price, float(bar.high))
 
             # 账户级止损：权益从历史最高点回撤超过阈值 → 全部平仓并停止开新仓
-            mark = {code: float(bars[code].close) for code in account.positions if code in bars}
+            if account.positions:
+                if bars is None:
+                    bars = {row.ts_code: row for row in today.itertuples(index=False)}
+                mark = {code: float(bars[code].close)
+                        for code in account.positions if code in bars}
+            else:
+                mark = {}
             equity_now = account.total_equity(mark)
             peak_equity = max(peak_equity, equity_now)
             if (not halted and risk.account_stop_pct > 0 and
                     equity_now <= peak_equity * (1 - risk.account_stop_pct / 100.0)):
                 for code, pos in list(account.positions.items()):
-                    bar = bars.get(code)
+                    bar = bars.get(code) if bars else None
                     if bar is not None and not self._sealed_down(bar, code):
                         self._close_position(
                             account, pos, "账户止损",
@@ -210,6 +220,8 @@ class BacktestEngine:
 
             # 熔断后仍有持仓（跌停封死卖不掉的）：每个交易日继续尝试清仓
             if halted and account.positions:
+                if bars is None:
+                    bars = {row.ts_code: row for row in today.itertuples(index=False)}
                 for code, pos in list(account.positions.items()):
                     bar = bars.get(code)
                     if bar is not None and not self._sealed_down(bar, code):
@@ -235,6 +247,8 @@ class BacktestEngine:
                 can_buy = (day - last_loss_day).days >= risk.cooldown_days_after_loss
 
             if can_buy:
+                if bars is None:
+                    bars = {row.ts_code: row for row in today.itertuples(index=False)}
                 budget = equity_now * risk.position_size_pct / 100.0
                 candidates = [
                     code for code in bars
@@ -261,8 +275,13 @@ class BacktestEngine:
                         break
 
             # 记录当日权益：用收盘价给持仓估值
-            prices = {code: float(bars[code].close) for code in account.positions
-                      if code in bars}
+            if account.positions:
+                if bars is None:
+                    bars = {row.ts_code: row for row in today.itertuples(index=False)}
+                prices = {code: float(bars[code].close)
+                          for code in account.positions if code in bars}
+            else:
+                prices = {}
             equity_curve.append(DailyEquity(day, account.total_equity(prices)))
 
             if on_progress and (idx % 20 == 0 or idx == total):

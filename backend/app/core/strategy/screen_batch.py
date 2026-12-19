@@ -8,6 +8,7 @@
 
 from datetime import date
 
+import numpy as np
 import pandas as pd
 
 from ..backtest.adjust import with_adjusted
@@ -99,18 +100,34 @@ def candidate_scores(
     gain_window = params.position.gain_window
     for code, g in sub.groupby("ts_code", sort=False):
         g = g.sort_values("trade_date", kind="mergesort")
-        high = g["adj_high"].astype(float)
-        close = g["adj_close"].astype(float)
-        peak = (high.rolling(dd_window, min_periods=1).max()
-                if dd_window > 0 else high.cummax())
-        drawdown = (peak - high) / peak.where(peak != 0) * 100
-        prev = close.shift(gain_window - 1)
-        gain = (close - prev) / prev.where(prev != 0) * 100
-        for day, dd, gn in zip(g["trade_date"], drawdown, gain):
-            key = (code, day)
+        # 用 numpy 数组做回撤/涨幅，比逐组 pandas 运算快数倍
+        dates = g["trade_date"].to_numpy()
+        high = g["adj_high"].to_numpy(dtype=float)
+        close = g["adj_close"].to_numpy(dtype=float)
+        if dd_window > 0:
+            n = len(high)
+            peak = np.empty(n, dtype=float)
+            for i in range(n):
+                peak[i] = high[max(0, i - dd_window + 1):i + 1].max()
+        else:
+            peak = np.maximum.accumulate(high)
+        safe_peak = np.where(peak != 0, peak, np.nan)
+        drawdown = (peak - high) / safe_peak * 100.0
+        k = gain_window - 1
+        gain = np.full(len(close), np.nan)
+        if k <= 0:
+            gain = np.zeros(len(close))
+        elif len(close) > k:
+            prev = close[:-k]
+            safe_prev = np.where(prev != 0, prev, np.nan)
+            gain[k:] = (close[k:] - prev) / safe_prev * 100.0
+        for i in range(len(dates)):
+            key = (code, dates[i])
             if key in passed:
+                dd_v = drawdown[i]
+                gn_v = gain[i]
                 scores[key] = (
-                    float(dd) if dd == dd else 0.0,
-                    float(gn) if gn == gn else 0.0,
+                    float(dd_v) if dd_v == dd_v else 0.0,
+                    float(gn_v) if gn_v == gn_v else 0.0,
                 )
     return scores
