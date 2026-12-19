@@ -1,0 +1,112 @@
+"""五阶段选股筛选器：逐层判断，输出每阶段的通过与否和大白话原因。
+
+设计要点：
+- 纯函数，输入历史日线 DataFrame + 参数，不读文件、不依赖数据源。
+- 防未来函数：只看传入的"截至当日"数据。
+- 数据不可得时（量比/换手率需 daily_basic，200积分档可能受限）明确标注，
+  绝不静默当作 0 通过——这是需求文档的底线。
+"""
+
+from dataclasses import dataclass
+from datetime import date
+
+import pandas as pd
+
+from .indicators import (
+    deviation_pct, drawdown_from_high, ma, recent_gain_pct,
+    resistance_high, support_low,
+)
+from .params import StrategyParams
+
+
+@dataclass
+class StageResult:
+    """一个阶段的判断结果。"""
+
+    name: str          # 阶段名（大白话）
+    passed: bool       # 是否通过
+    reason: str        # 大白话原因
+    available: bool = True  # 数据是否可得；False 表示无法判断（不视为通过）
+
+
+@dataclass
+class FilterResult:
+    """一只股票某一天的完整筛选结果。"""
+
+    ts_code: str
+    day: date
+    stages: list[StageResult]
+    support: float = 0.0     # 支撑位（近N日低点）
+    resistance: float = 0.0  # 压力位（近N日高点）
+
+    @property
+    def passed(self) -> bool:
+        """全部阶段通过且数据可得才算入选。"""
+        return all(s.passed and s.available for s in self.stages)
+
+    @property
+    def reasons(self) -> list[str]:
+        return [f"{s.name}：{s.reason}" for s in self.stages]
+
+
+def screen(ts_code: str, day: date, history: pd.DataFrame, params: StrategyParams,
+           volume_ratio: float | None = None, turnover_pct: float | None = None) -> FilterResult:
+    """对一只股票截至 day 的历史做五阶段筛选。
+
+    history 需含列：trade_date, open, high, low, close（按日期升序，最后一行是 day）。
+    volume_ratio / turnover_pct 为可选当日指标；None 表示数据不可得。
+    """
+    stages: list[StageResult] = []
+    close = history["close"]
+    high = history["high"]
+    low = history["low"]
+    last_close = float(close.iloc[-1])
+
+    # 一、大方向
+    ma_line = ma(close, 20)
+    ma_value = float(ma_line.iloc[-1]) if ma_line.notna().any() else 0.0
+    above = params.trend.above_ma and ma_value > 0 and last_close > ma_value
+    deviation = deviation_pct(last_close, ma_value)
+    if params.trend.long_term_up and not above:
+        stages.append(StageResult("长期趋势", False, "股价还没站上均线，等走好再说",
+                                  available=ma_value > 0))
+    elif params.trend.long_term_up and deviation > params.trend.max_deviation_pct:
+        stages.append(StageResult("长期趋势", False,
+                                  f"离均线太远了（{deviation:.1f}%），涨太多不追"))
+    else:
+        stages.append(StageResult("长期趋势", True, "长期方向向上"))
+
+    # 二、有没有人买（数据不可得则明确标注）
+    if volume_ratio is None or turnover_pct is None:
+        stages.append(StageResult(
+            "有没有人买", False, "成交量数据暂时拿不到，本项无法判断", available=False,
+        ))
+    else:
+        vol_ok = volume_ratio >= params.volume.min_volume_ratio
+        turn_ok = params.volume.turnover_min_pct <= turnover_pct <= params.volume.turnover_max_pct
+        stages.append(StageResult(
+            "有没有人买", vol_ok and turn_ok,
+            f"量比{volume_ratio:.2f}、换手{turnover_pct:.1f}%，"
+            + ("成交活跃" if vol_ok and turn_ok else "成交不够活跃或过热"),
+        ))
+
+    # 三、位置划不划算
+    drawdown = drawdown_from_high(high)
+    gain = recent_gain_pct(close, 20)
+    pos_ok = drawdown >= params.position.min_drawdown_pct and gain <= params.position.max_recent_gain_pct
+    stages.append(StageResult(
+        "位置划不划算", pos_ok,
+        f"距高点回撤{drawdown:.1f}%、近20日涨{gain:.1f}%，"
+        + ("位置合适" if pos_ok else "位置偏高，先不追"),
+    ))
+
+    # 四、买卖价位（支撑/压力供回测用，本身不作为否决条件）
+    support = support_low(low, params.price.support_window)
+    resistance = resistance_high(high, params.price.resistance_window)
+    stages.append(StageResult("买卖价位", True, "已算好支撑位和压力位"))
+
+    # 五、风控参数只用于卖出，不作为买入筛选条件
+    stages.append(StageResult("风控", True, "买入后按止盈止损和持有天数管理"))
+
+    return FilterResult(ts_code=ts_code, day=day, stages=stages,
+                        support=support, resistance=resistance)
