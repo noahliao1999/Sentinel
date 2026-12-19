@@ -119,6 +119,9 @@ def test_backtest_async_start_and_status(monkeypatch):
         _t.sleep(0.05)
     assert s["status"] == "done", s
     assert s["logs"] and "完成" in s["logs"][-1]
+    assert s["logs"][0].startswith("[")  # 每条日志带 HH:MM:SS 时间戳
+    assert any("策略参数" in x for x in s["logs"])
+    assert any("开始逐日模拟" in x for x in s["logs"])
 
     rep = client.get(f"/api/v1/backtest/report/{tid}")
     assert rep.status_code == 200

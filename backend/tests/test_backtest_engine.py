@@ -354,3 +354,37 @@ def test_support_break_exit():
     )
     base_result = BacktestEngine(params=base_params).run(df, passed={("X", days[3])})
     assert all(t.exit_reason != "支撑止损" for t in base_result.trades)
+
+
+def test_log_records_signal_buy_and_sell_prices():
+    """on_log 逐笔记录：信号统计、开始模拟、买入价与止盈止损线、卖出原因与盈亏。"""
+    rows = []
+    start = date(2025, 1, 1)
+    bars = [
+        (10.0, 10.1, 9.9, 10.0),   # 买入日（passed 注入）
+        (10.6, 11.5, 10.5, 11.2),  # 最高 11.5 突破止盈 11.0
+        (11.0, 11.2, 10.8, 11.0),
+    ]
+    for i, (o, h, l, c) in enumerate(bars):
+        rows.append({"ts_code": "X", "trade_date": date.fromordinal(start.toordinal() + i),
+                     "open": o, "high": h, "low": l, "close": c})
+    df = pd.DataFrame(rows)
+    days = sorted(df["trade_date"])
+    params = StrategyParams(risk=RiskParams(
+        stop_loss_pct=5, take_profit_pct=10, max_hold_days=10,
+        max_open_positions=1, min_days_between_entries=0,
+        cooldown_days_after_loss=0, account_stop_pct=0,
+    ))
+    logs: list[str] = []
+    result = BacktestEngine(params=params).run(
+        df, passed={("X", days[0])}, on_log=logs.append,
+    )
+    assert len(result.trades) == 1
+    text = "\n".join(logs)
+    assert "选股筛选完成：区间内共有 1 个「股票-交易日」通过筛选" in text
+    assert "开始逐日模拟：共 3 个交易日" in text
+    buy = next(x for x in logs if " 买入 " in x)
+    assert "收盘价 10.00" in buy and "成交价" in buy
+    assert "止盈 11.0" in buy and "止损 9.50" in buy
+    sell = next(x for x in logs if " 卖出 " in x)
+    assert "（止盈）" in sell and "成交价" in sell and "盈亏 +" in sell

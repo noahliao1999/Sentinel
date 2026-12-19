@@ -41,19 +41,23 @@ class BacktestEngine:
         self.params = params or StrategyParams()
         self.costs = costs or CostConfig()
         self.initial_cash = initial_cash
+        self._on_log = None  # run() 时注入，用于逐笔打印过程日志
 
     def run(self, data: pd.DataFrame,
             volume_ratios: dict[tuple[str, date], float] | None = None,
             turnovers: dict[tuple[str, date], float] | None = None,
             on_progress=None,
-            passed: set[tuple[str, date]] | None = None) -> BacktestResult:
+            passed: set[tuple[str, date]] | None = None,
+            on_log=None) -> BacktestResult:
         """运行回测。
 
         data: 全市场日线，含列 ts_code, trade_date, open, high, low, close（可含更多列）。
         volume_ratios / turnovers: 保留参数（当前筛选口径按"未验证、不否决"处理）。
         on_progress: 可选回调 (done, total, message)，供上层实时显示进度。
         passed: 可选，预先算好的通过集合。参数寻优时同一批选股参数可复用，避免重复计算。
+        on_log: 可选回调 (text)，逐笔记录买卖与风控事件，供界面实时打印日志。
         """
+        self._on_log = on_log
         if data.empty:
             if on_progress:
                 on_progress(0, 0, "所选区间没有数据")
@@ -69,6 +73,8 @@ class BacktestEngine:
             if on_progress:
                 on_progress(0, 0, "正在批量计算选股信号…")
             passed = passed_set(data, self.params)
+        if on_log:
+            on_log(f"选股筛选完成：区间内共有 {len(passed):,} 个「股票-交易日」通过筛选")
 
         # 支撑位离场：预计算每只票每个交易日"前 N 日最低价"（不含当日，防未来函数）
         supports: dict[tuple[str, date], float] = {}
@@ -88,6 +94,8 @@ class BacktestEngine:
         }
         total = len(days)
         equity_curve: list[DailyEquity] = []
+        if on_log:
+            on_log(f"开始逐日模拟：共 {total} 个交易日，初始资金 {self.initial_cash:,.0f} 元")
 
         # 账户级风控状态：单笔止损只能防一次亏太多，账户级熔断才能防连续小亏叠加。
         peak_equity = self.initial_cash
@@ -139,6 +147,12 @@ class BacktestEngine:
                             self._sell_exec_price(float(bar.close)), day,
                         )
                 halted = True
+                if on_log:
+                    on_log(
+                        f"{day} 账户回撤触发止损：权益 {equity_now:,.0f} 元，"
+                        f"较最高 {peak_equity:,.0f} 元回撤超过 {risk.account_stop_pct:g}%，"
+                        f"清仓并停止开新仓"
+                    )
 
             # 买入：出手要少 —— 持仓上限 + 两次买入间隔 + 亏损后冷静期
             can_buy = (not halted and
@@ -224,12 +238,17 @@ class BacktestEngine:
             amount = exec_price * max_shares
             fee = buy_cost(amount, self.costs).total
         account.cash -= amount + fee
+        stop = exec_price * (1 - self.params.risk.stop_loss_pct / 100.0)
+        take = exec_price * (1 + self.params.risk.take_profit_pct / 100.0)
         account.positions[code] = Position(
             ts_code=code, buy_date=day, buy_price=exec_price, shares=max_shares,
-            stop_loss_price=exec_price * (1 - self.params.risk.stop_loss_pct / 100.0),
-            take_profit_price=exec_price * (1 + self.params.risk.take_profit_pct / 100.0),
-            peak_price=exec_price,
+            stop_loss_price=stop, take_profit_price=take, peak_price=exec_price,
         )
+        if self._on_log:
+            self._on_log(
+                f"{day} 买入 {code}：收盘价 {close:.2f}，成交价 {exec_price:.2f}，"
+                f"{max_shares} 股（{amount:,.0f} 元），止盈 {take:.2f} / 止损 {stop:.2f}"
+            )
 
     def _close_position(self, account: Account, pos: Position, reason: str,
                         exec_price: float, day: date) -> None:
@@ -240,10 +259,15 @@ class BacktestEngine:
         buy_amount = pos.buy_price * pos.shares
         buy_fee = buy_cost(buy_amount, self.costs).total
         pnl = amount - fee - buy_amount - buy_fee
+        pnl_pct = pnl / (buy_amount + buy_fee) * 100.0 if buy_amount else 0.0
         account.trades.append(Trade(
             ts_code=pos.ts_code, buy_date=pos.buy_date, sell_date=day,
             buy_price=pos.buy_price, sell_price=exec_price, shares=pos.shares,
-            pnl=pnl, pnl_pct=pnl / (buy_amount + buy_fee) * 100.0 if buy_amount else 0.0,
-            exit_reason=reason,
+            pnl=pnl, pnl_pct=pnl_pct, exit_reason=reason,
         ))
+        if self._on_log:
+            self._on_log(
+                f"{day} 卖出 {pos.ts_code}（{reason}）：成交价 {exec_price:.2f}，"
+                f"盈亏 {pnl:+,.0f} 元（{pnl_pct:+.2f}%），持有 {pos.hold_days} 个交易日"
+            )
         del account.positions[pos.ts_code]

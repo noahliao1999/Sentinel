@@ -23,8 +23,16 @@ class BacktestService:
         self._data = data_service or DataService()
 
     def run(self, start: date, end: date, params: StrategyParams | None = None,
-            on_progress=None) -> BacktestReport:
+            on_progress=None, on_log=None) -> BacktestReport:
         params = params or StrategyParams()
+        if on_log:
+            on_log(
+                f"策略参数：均线{params.trend.ma_window}日 · "
+                f"最小回撤{params.position.min_drawdown_pct:g}% · "
+                f"止盈{params.risk.take_profit_pct:g}% / 止损{params.risk.stop_loss_pct:g}% · "
+                f"最长持有{params.risk.max_hold_days}天 · "
+                f"最多持仓{params.risk.max_open_positions}只"
+            )
 
         # 1. 取数（经数据服务，引擎不直接读文件）
         if on_progress:
@@ -37,7 +45,7 @@ class BacktestService:
 
         # 2. 跑引擎
         engine = BacktestEngine(params=params)
-        result = engine.run(frame, on_progress=on_progress)
+        result = engine.run(frame, on_progress=on_progress, on_log=on_log)
 
         # 3. 指标
         report_metrics = BacktestMetrics(

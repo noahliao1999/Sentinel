@@ -5,6 +5,7 @@
 """
 
 import threading
+import time
 import traceback
 import uuid
 from dataclasses import dataclass, field
@@ -27,11 +28,12 @@ class BacktestTask:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def log(self, text: str) -> None:
-        """线程安全地追加一条日志（保留最近 200 条）。"""
+        """线程安全地追加一条带时间戳的日志（保留最近 500 条）。"""
+        stamped = f"[{time.strftime('%H:%M:%S')}] {text}"
         with self._lock:
-            self.logs.append(text)
-            if len(self.logs) > 200:
-                del self.logs[:-200]
+            self.logs.append(stamped)
+            if len(self.logs) > 500:
+                del self.logs[:-500]
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -70,12 +72,18 @@ class BacktestTaskService:
                     task.message = message
                     task.log(message)
 
-                report = self._service.run(start, end, params, on_progress=on_progress)
+                report = self._service.run(
+                    start, end, params, on_progress=on_progress, on_log=task.log,
+                )
                 task.report = report.model_dump(mode="json")
                 task.status = "done"
                 task.done = task.total or 1
                 task.message = "回测完成"
-                task.log(f"完成：共 {len(report.trades)} 笔交易")
+                task.log(
+                    f"回测完成：最终权益 {report.metrics.final_equity:,.0f} 元"
+                    f"（{report.metrics.total_return_pct:+.2f}%），"
+                    f"共 {len(report.trades)} 笔交易，胜率 {report.metrics.win_rate_pct:.1f}%"
+                )
             except Exception as exc:
                 task.status = "error"
                 task.error = str(exc)
