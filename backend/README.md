@@ -42,7 +42,7 @@ uvicorn backend.app.main:app --reload --port 8000
 
 - `GET /health` — 健康检查
 - `GET /api/v1/strategy/params` — 五阶段参数表（默认值 + 大白话说明）
-- `GET /api/v1/data/status` — 已拉取数据年份
+- `GET /api/v1/data/status` — 已有数据年份 + 概况（逐年明细、覆盖区间、交易日数、股票数、大小）
 - `GET /api/v1/data/check?start=&end=` — 区间数据校验
 - `POST /api/v1/backtest/run` — 运行回测，body 可含 `start`/`end`/`params`
 

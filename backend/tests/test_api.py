@@ -183,3 +183,26 @@ def test_signal_odds_no_data_returns_400(monkeypatch):
 def test_signal_odds_rejects_short_lookback():
     r = client.post("/api/v1/analysis/signal-odds", json={"lookback_days": 10})
     assert r.status_code == 400
+
+
+def test_data_status_reports_summary(tmp_path, monkeypatch):
+    """数据状态接口：除年份外返回逐年明细与总体概况。"""
+    from data.sources.base import DailyBar
+    from data.storage.parquet_store import DailyStore
+
+    monkeypatch.setenv("SENTINEL_DATA_DIR", str(tmp_path))
+    bar = DailyBar("000001.SZ", date(2025, 1, 2), 10.0, 10.5, 9.5, 10.0,
+                   10.0, 0.0, 0.0, 1000.0, 10000.0)
+    DailyStore().append([bar])
+
+    r = client.get("/api/v1/data/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["available_years"] == [2025]
+    summary = body["summary"]
+    assert summary["has_data"] is True
+    assert summary["rows"] == 1 and summary["stocks"] == 1
+    assert summary["trading_days"] == 1
+    assert summary["start"] == "2025-01-02" and summary["end"] == "2025-01-02"
+    assert summary["size_bytes"] > 0
+    assert summary["files"][0]["year"] == 2025

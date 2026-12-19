@@ -23,9 +23,10 @@ class PullRequest(BaseModel):
 
 @router.get("/status")
 def data_status():
-    """返回已拉取的年份和数据目录状态。"""
+    """返回已有数据的概况：逐年明细 + 总体区间/交易日数/股票数/大小。"""
     service = DataService()
-    return {"available_years": service.available_years()}
+    summary = service.summary()
+    return {"available_years": summary["years"], "summary": summary}
 
 
 @router.get("/check")
