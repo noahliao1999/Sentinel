@@ -39,6 +39,8 @@ pip install -r requirements.txt
 
 回测用异步接口：`POST /api/v1/backtest/start` 提交任务，`GET /api/v1/backtest/status/{id}` 看进度/日志，`GET /api/v1/backtest/report/{id}` 取报告；`POST /api/v1/backtest/run` 保留为同步调用。
 
+**当前默认策略（少出手 + 双止损）**：距高点回撤至少 35% 才考虑、同时最多持 1 只、两次买入至少隔 10 天、亏一笔后冷静 20 天；单笔止损 5%，且账户总资金从最高点回撤 10% 就全部平仓、停止开新仓。这组参数在 2023–2024 / 2025 / 2026 三段都为正，但每段只有 3~6 笔交易，样本少、置信度低，不能视为未来收益保证。旧口径（不限出手、无账户止损）可用 `backend/tools/tune_params.py` 对照复现。
+
 也可以只用命令行拉数据：
 
 ```bash
