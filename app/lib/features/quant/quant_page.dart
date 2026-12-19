@@ -7,10 +7,10 @@ import '../../core/app_theme.dart';
 import '../../core/format.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
+import 'backtest_run_page.dart';
 import 'odds_page.dart';
 import 'quant_models.dart';
 import 'quant_repository.dart';
-import 'report_page.dart';
 
 class QuantPage extends StatefulWidget {
   const QuantPage({super.key, required this.store});
@@ -38,7 +38,6 @@ class _QuantPageState extends State<QuantPage> {
   bool _busy = false;
   bool _connected = false;
   String? _pullTaskId;
-  String? _backtestTaskId;
   Timer? _timer;
 
   @override
@@ -102,27 +101,6 @@ class _QuantPageState extends State<QuantPage> {
     });
   }
 
-  Future<void> _run(Future<void> Function() action, {String? okMessage}) async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await action();
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        if (okMessage != null) _message = okMessage;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = e.toString();
-      });
-    }
-  }
-
   Future<void> _clearToken() async {
     await _repo.clearToken();
     _tokenController.clear();
@@ -172,21 +150,21 @@ class _QuantPageState extends State<QuantPage> {
     );
   }
 
-  Future<void> _startBacktest() {
+  void _openBacktest() {
     if (_groups.isEmpty) {
       setState(() => _error = '策略参数未加载，请先检查服务连接');
-      return Future.value();
+      return;
     }
-    final start = _startController.text.trim();
-    final end = _endController.text.trim();
-    return _run(() async {
-      _backtestTaskId = await _repo.startBacktest(
-        start: start,
-        end: end,
-        params: buildParams(_groups),
-      );
-      _message = '回测任务已提交，正在逐日模拟…';
-    });
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => BacktestRunPage(
+          api: _api,
+          start: _startController.text.trim(),
+          end: _endController.text.trim(),
+          params: buildParams(_groups),
+        ),
+      ),
+    );
   }
 
   void _poll() {
@@ -202,31 +180,6 @@ class _QuantPageState extends State<QuantPage> {
         } else if (s == 'running') {
           setState(() =>
               _message = '拉取中 ${status['done']}/${status['total']} · ${status['message']}');
-        }
-      }).catchError((e) {
-        if (mounted) setState(() => _error = e.toString());
-      });
-    }
-    if (_backtestTaskId != null) {
-      _repo.backtestStatus(_backtestTaskId!).then((status) async {
-        final s = status['status']?.toString();
-        if (s == 'done') {
-          final id = _backtestTaskId!;
-          _backtestTaskId = null;
-          final report = await _repo.backtestReport(id);
-          if (!mounted) return;
-          Navigator.of(context)
-              .push(MaterialPageRoute(builder: (_) => ReportPage(report: report)));
-        } else if (s == 'error') {
-          _backtestTaskId = null;
-          if (!mounted) return;
-          setState(() {
-            _error = status['error']?.toString() ?? '回测失败';
-            _message = '';
-          });
-        } else if (s == 'running' && mounted) {
-          setState(() => _message =
-              '回测中 ${status['done']}/${status['total']} · ${status['message']}');
         }
       }).catchError((e) {
         if (mounted) setState(() => _error = e.toString());
@@ -307,7 +260,7 @@ class _QuantPageState extends State<QuantPage> {
           const SizedBox(height: 16),
           SectionCard(
             title: '② 运行回测',
-            subtitle: '用历史数据逐日模拟，先看能不能赚钱，再考虑实盘',
+            subtitle: '进入独立运行页实时看日志：发现信号、买卖价格、风控动作',
             children: [
               Row(
                 children: [
@@ -330,7 +283,7 @@ class _QuantPageState extends State<QuantPage> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: FilledButton.icon(
-                  onPressed: _busy || _backtestTaskId != null ? null : _startBacktest,
+                  onPressed: _busy ? null : _openBacktest,
                   icon: const Icon(Icons.play_arrow),
                   label: const Text('开始回测'),
                 ),
