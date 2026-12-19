@@ -32,6 +32,11 @@ pip install -r requirements.txt
 
 在网页里：填 Token → 选年限拉数据 → 定策略 → 跑回测 → 看结果。跑回测时会显示实时进度和日志（加载数据 → 批量选股 → 逐日撮合到第几天），一年全市场数据约 10 秒完成。接口文档在 `http://localhost:8002/docs`。
 
+**持久化说明**（都在这台电脑上，不进 git）：
+
+- Token 存在 `~/vigil-data/token.txt`（权限 600），通过 `GET/PUT /api/v1/config/token` 读写。换浏览器、换端口都还能读回；之前只存在浏览器 localStorage 的版本会在页面加载时自动迁移到服务端。
+- 拉取的日线存在 `~/vigil-data/daily_YYYY.parquet`，`manifest.json` 记录断点续传进度。端口、终端开关都不影响这些数据。
+
 回测用异步接口：`POST /api/v1/backtest/start` 提交任务，`GET /api/v1/backtest/status/{id}` 看进度/日志，`GET /api/v1/backtest/report/{id}` 取报告；`POST /api/v1/backtest/run` 保留为同步调用。
 
 也可以只用命令行拉数据：
