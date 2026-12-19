@@ -14,13 +14,17 @@ def test_defaults_match_spec():
     assert p.volume.min_volume_ratio == 1.3
     assert p.volume.turnover_min_pct == 3.0
     assert p.volume.turnover_max_pct == 15.0
-    assert p.position.min_drawdown_pct == 20.0
+    assert p.position.min_drawdown_pct == 35.0
     assert p.position.max_recent_gain_pct == 20.0
     assert p.price.resistance_window == 20
     assert p.price.support_window == 20
     assert p.risk.take_profit_pct == 12.0
     assert p.risk.stop_loss_pct == 5.0
     assert p.risk.max_hold_days == 10
+    assert p.risk.max_open_positions == 1
+    assert p.risk.min_days_between_entries == 10
+    assert p.risk.cooldown_days_after_loss == 20
+    assert p.risk.account_stop_pct == 10.0
 
 
 def test_help_text_available():

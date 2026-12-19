@@ -44,7 +44,7 @@ class PositionParams(BaseModel):
     """三、位置划不划算：当前价位是否有空间。"""
 
     min_drawdown_pct: float = Field(
-        default=20.0, ge=0,
+        default=35.0, ge=0,
         json_schema_extra=_help(
             "从高点跌下来才有空间（距高点回撤至少这么多）。第一版用它代替需5000积分的筹码集中度"
         ),

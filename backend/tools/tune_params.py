@@ -47,7 +47,9 @@ RISKS = [
     (15.0, 6.0, 15, 1, 20, 40, 8),
 ]
 
-MIN_TRADES = 10
+# "少出手"策略每段可能只有 3~6 笔交易，10 笔门槛会把它们全否掉。
+# 降到 3 笔，但必须在结论里明确提示样本少、置信度低。
+MIN_TRADES = 3
 OUT_DIR = Path("output")
 
 
@@ -165,7 +167,10 @@ def main():
         print(f"训练期：{fmt(best)}")
         print(f"样本外：{fmt(best['valid'])}")
         print(f"最新期：{fmt(best['test'])}")
-        print("结论：三段一致为正，但仍只是历史统计，不能保证未来。", flush=True)
+        low_sample = min(best["trades"], best["valid"]["trades"], best["test"]["trades"]) < 10
+        print("结论：三段一致为正，但仍只是历史统计，不能保证未来。"
+              + (" 注意：每段交易不足 10 笔，样本少、置信度低。" if low_sample else ""),
+              flush=True)
     else:
         best = ranked[0]
         print(f"\n表现最好的组合：{best['label']}")
