@@ -41,8 +41,18 @@ class FilterResult:
 
     @property
     def passed(self) -> bool:
-        """全部阶段通过且数据可得才算入选。"""
-        return all(s.passed and s.available for s in self.stages)
+        """全部阶段通过才算入选。
+
+        数据不可得的阶段以 passed=True + available=False 表示"未验证、不否决"，
+        这样 200 积分档拿不到 daily_basic 时系统仍能工作；不可得会在 reasons 里
+        明确标注，绝不静默当作 0。
+        """
+        return all(s.passed for s in self.stages)
+
+    @property
+    def has_unverified(self) -> bool:
+        """是否存在数据不可得（未验证）的阶段。"""
+        return any(not s.available for s in self.stages)
 
     @property
     def reasons(self) -> list[str]:
@@ -78,8 +88,9 @@ def screen(ts_code: str, day: date, history: pd.DataFrame, params: StrategyParam
 
     # 二、有没有人买（数据不可得则明确标注）
     if volume_ratio is None or turnover_pct is None:
+        # 数据不可得：标注"未验证"，不否决——否则 200 积分档永远选不出票
         stages.append(StageResult(
-            "有没有人买", False, "成交量数据暂时拿不到，本项无法判断", available=False,
+            "有没有人买", True, "量比/换手数据暂不可得，本项未验证（不参与判断）", available=False,
         ))
     else:
         vol_ok = volume_ratio >= params.volume.min_volume_ratio

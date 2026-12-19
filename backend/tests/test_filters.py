@@ -34,7 +34,10 @@ def test_missing_volume_marked_unavailable():
                     volume_ratio=None, turnover_pct=None)
     vol_stage = [s for s in result.stages if s.name == "有没有人买"][0]
     assert vol_stage.available is False
-    assert result.passed is False  # 数据不可得不能算通过
+    assert "未验证" in vol_stage.reason  # 明确标注，不静默
+    assert result.has_unverified is True
+    # 数据不可得这一项本身不否决（整体是否被否决取决于其他阶段，如位置）
+    assert vol_stage.passed is True
 
 
 def test_volume_reject_when_cold():
