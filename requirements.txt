@@ -1,0 +1,14 @@
+# 后端与核心引擎
+pandas>=2.0
+numpy>=1.24
+pyarrow>=12.0
+pydantic>=2.0
+fastapi>=0.100
+uvicorn>=0.20
+
+# 数据源
+tushare>=1.4
+
+# 测试
+pytest>=7.0
+httpx>=0.24
