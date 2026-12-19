@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 
+/// 分组卡片：标题带强调色竖线，用于桌面端分区。
 class SectionCard extends StatelessWidget {
   const SectionCard({
     super.key,
@@ -25,27 +26,41 @@ class SectionCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Container(
+                  width: 3,
+                  height: 20,
+                  margin: const EdgeInsets.only(top: 2, right: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(title,
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w600)),
+                          style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.ink)),
                       if (subtitle != null) ...[
                         const SizedBox(height: 4),
                         Text(subtitle!,
                             style: const TextStyle(
-                                fontSize: 12, color: AppColors.muted)),
+                                fontSize: 11, color: AppColors.muted)),
                       ],
                     ],
                   ),
                 ),
                 if (action != null) action!,
               ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Divider(color: AppColors.line.withValues(alpha: 0.7), height: 1),
             ),
             const SizedBox(height: 16),
             ...children,
@@ -56,6 +71,7 @@ class SectionCard extends StatelessWidget {
   }
 }
 
+/// 指标卡：数字等宽对齐，配色用于强调涨跌。
 class StatTile extends StatelessWidget {
   const StatTile({
     super.key,
@@ -72,23 +88,29 @@ class StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tone = color ?? AppColors.ink;
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: AppColors.canvas,
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+          Text(label.toUpperCase(),
+              style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.6,
+                  color: AppColors.muted)),
           const SizedBox(height: 8),
           Text(value,
-              style: TextStyle(
-                  fontSize: 18,
+              style: AppTheme.number.copyWith(
+                  fontSize: 20,
                   fontWeight: FontWeight.w700,
-                  color: color ?? AppColors.ink)),
+                  color: tone)),
           if (hint != null) ...[
             const SizedBox(height: 4),
             Text(hint!,
@@ -111,17 +133,18 @@ class NoticeBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Icon(Icons.info_outline, size: 16, color: color),
-          const SizedBox(width: 8),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(text,
-                style: TextStyle(fontSize: 12, color: color)),
+                style: TextStyle(fontSize: 12, color: color, height: 1.4)),
           ),
         ],
       ),
@@ -141,7 +164,7 @@ class EmptyHint extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 28),
       child: Column(
         children: [
-          Icon(icon, size: 32, color: AppColors.muted),
+          Icon(icon, size: 32, color: AppColors.lineStrong),
           const SizedBox(height: 10),
           Text(text, style: const TextStyle(color: AppColors.muted)),
         ],
@@ -161,8 +184,9 @@ class StatusChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(6),
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Text(label,
           style: TextStyle(
@@ -171,7 +195,7 @@ class StatusChip extends StatelessWidget {
   }
 }
 
-/// 桌面端统一页头。
+/// 桌面端统一页头：上方小标签 + 标题 + 描述。
 class PageHeader extends StatelessWidget {
   const PageHeader({super.key, required this.title, required this.description});
 
@@ -183,15 +207,32 @@ class PageHeader extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Row(
+          children: [
+            Container(
+              width: 18,
+              height: 2,
+              color: AppColors.primary,
+            ),
+            const SizedBox(width: 8),
+            const Text('SENTINEL / 哨兵',
+                style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.2,
+                    color: AppColors.primary)),
+          ],
+        ),
+        const SizedBox(height: 10),
         Text(title,
-            style: Theme.of(context)
-                .textTheme
-                .headlineSmall
-                ?.copyWith(fontWeight: FontWeight.w700)),
+            style: const TextStyle(
+                fontSize: 26,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink)),
         const SizedBox(height: 6),
         Text(description,
-            style: const TextStyle(fontSize: 13, color: AppColors.muted)),
-        const SizedBox(height: 18),
+            style: const TextStyle(fontSize: 12, color: AppColors.muted, height: 1.4)),
+        const SizedBox(height: 20),
       ],
     );
   }

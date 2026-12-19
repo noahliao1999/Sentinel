@@ -51,7 +51,7 @@ class _SentinelAppState extends State<SentinelApp> {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: '哨兵 Sentinel',
-      theme: AppTheme.light,
+      theme: AppTheme.dark,
       home: Scaffold(
         body: Row(
           children: [
@@ -60,24 +60,44 @@ class _SentinelAppState extends State<SentinelApp> {
               onDestinationSelected: (value) => setState(() => _index = value),
               labelType: NavigationRailLabelType.all,
               groupAlignment: -0.85,
-              minWidth: 96,
+              minWidth: 104,
+              indicatorColor: AppColors.brandSoft,
+              selectedIconTheme:
+                  const IconThemeData(color: AppColors.primary, size: 22),
+              unselectedIconTheme:
+                  const IconThemeData(color: AppColors.muted, size: 22),
+              selectedLabelTextStyle: const TextStyle(
+                  color: AppColors.primary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700),
+              unselectedLabelTextStyle:
+                  const TextStyle(color: AppColors.muted, fontSize: 11),
               leading: Padding(
-                padding: const EdgeInsets.only(top: 18, bottom: 12),
+                padding: const EdgeInsets.only(top: 20, bottom: 16),
                 child: Column(
                   children: [
                     Container(
-                      width: 40,
-                      height: 40,
+                      width: 42,
+                      height: 42,
                       decoration: BoxDecoration(
                         color: AppColors.primary,
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(11),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.primary.withValues(alpha: 0.25),
+                            blurRadius: 14,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
                       ),
-                      child: const Icon(Icons.radar, color: Colors.white),
+                      child: const Icon(Icons.radar, color: Color(0xFF14161C)),
                     ),
                     const SizedBox(height: 8),
                     const Text('哨兵',
                         style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700)),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.ink)),
                   ],
                 ),
               ),
@@ -88,14 +108,28 @@ class _SentinelAppState extends State<SentinelApp> {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Tooltip(
                       message: '仅供研究，不构成投资建议',
-                      child: IconButton(
-                        onPressed: () => showAboutDialog(
-                          context: context,
-                          applicationName: '哨兵 Sentinel',
-                          applicationVersion: '1.0.0',
-                          applicationLegalese: '仅供研究，不构成投资建议',
-                        ),
-                        icon: const Icon(Icons.info_outline, size: 18),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(
+                              color: AppColors.down,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          IconButton(
+                            onPressed: () => showAboutDialog(
+                              context: context,
+                              applicationName: '哨兵 Sentinel',
+                              applicationVersion: '1.0.0',
+                              applicationLegalese: '仅供研究，不构成投资建议',
+                            ),
+                            icon: const Icon(Icons.info_outline, size: 18),
+                          ),
+                        ],
                       ),
                     ),
                   ),

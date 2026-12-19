@@ -157,8 +157,15 @@ class _LeadersPageState extends State<LeadersPage> {
 
   Widget _card(LeaderItem item) {
     return Card(
-      color: item.watched ? const Color(0xFFFFF7F6) : Colors.white,
+      color: item.watched ? AppColors.surfaceAlt : AppColors.surface,
       margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: item.watched ? AppColors.primary : AppColors.line,
+          width: item.watched ? 1.2 : 1,
+        ),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
