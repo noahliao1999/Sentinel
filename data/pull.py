@@ -10,6 +10,7 @@ token 也可通过环境变量 SENTINEL_TUSHARE_TOKEN 提供，避免出现在�
 import argparse
 import os
 from datetime import date, datetime, timedelta
+from typing import Callable
 
 from data.sources.base import DataSource
 from data.sources.tushare import TushareSource
@@ -36,10 +37,12 @@ def resolve_range(years: int | None, start: str | None, end: str | None) -> tupl
 
 
 def pull(start: date, end: date, token: str | None = None, *,
-         source: DataSource | None = None, progress: bool = True) -> int:
+         source: DataSource | None = None, progress: bool = True,
+         on_progress: Callable[[int, int, int], None] | None = None) -> int:
     """执行拉取，返回本次新拉取的交易日数量。已完成的交易日自动跳过。
 
     source 可注入（测试或换数据源用），不传则用 TushareSource + token。
+    on_progress(done, total, count) 在每个交易日后回调，供 API 报进度。
     """
     if source is None:
         if not token:
@@ -63,6 +66,8 @@ def pull(start: date, end: date, token: str | None = None, *,
         fetched += 1
         if progress:
             print(f"[{idx}/{len(pending)}] {day} 拉取 {len(bars)} 条")
+        if on_progress:
+            on_progress(idx, len(pending), len(bars))
 
     if progress:
         print(f"完成：本次新增 {fetched} 个交易日，累计 {len(manifest)} 个")
