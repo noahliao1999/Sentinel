@@ -2,11 +2,13 @@
 
 import { api } from './api.js';
 import { renderReport } from './result.js';
+import { renderOdds, bindOddsControls } from './odds.js';
 
 const TOKEN_KEY = 'sentinel_token';
 let tokenCache = '';     // 本机服务端保存的 Token，跨浏览器/端口共享
 let paramsTree = null;   // 从后端取回的参数结构
 let reportCache = null;
+let oddsDaysCache = null;  // 可选的目标交易日列表
 
 const steps = [
   { key: 'token', name: '1. 填 Token' },
@@ -14,6 +16,7 @@ const steps = [
   { key: 'strategy', name: '3. 定策略' },
   { key: 'backtest', name: '4. 跑回测' },
   { key: 'result', name: '5. 看结果' },
+  { key: 'odds', name: '6. 看出手胜率' },
 ];
 
 function el(id) { return document.getElementById(id); }
@@ -277,6 +280,66 @@ function renderResult() {
   el('tab-result').classList.add('done');
 }
 
+/* 步骤6：出手胜率 —— 今天符合策略的票，历史上这类信号赢面多大 */
+async function renderOddsStep() {
+  const panel = el('panel-odds');
+  panel.innerHTML = `
+    <h2>第六步：看出手胜率</h2>
+    <p class="hint">想出手前先看一眼：当天符合策略的票，历史上出现同类买入信号后，按当前止盈止损规则模拟的赢面。结论摆出来，买不买你自己定。</p>
+    <div class="row">
+      <div><label>出手参考日</label>
+        <select id="odds-day"><option value="">加载中…</option></select>
+      </div>
+      <div><label>回看多久</label>
+        <select id="odds-lookback">
+          <option value="730">最近 2 年</option>
+          <option value="1095" selected>最近 3 年</option>
+          <option value="1825">最近 5 年</option>
+        </select>
+      </div>
+    </div>
+    <div><button id="run-odds">计算出手胜率</button></div>
+    <div id="odds-status" class="status-line">默认用数据最近交易日，也可以自己选一天。</div>
+    <div id="odds-out"></div>`;
+
+  // 加载可选交易日（失败不致命，留空由后端用最近交易日）
+  try {
+    oddsDaysCache = await api.signalOddsDays();
+    const sel = el('odds-day');
+    const days = oddsDaysCache.days || [];
+    sel.innerHTML = days.length
+      ? days.slice().reverse().map(d => `<option value="${d}" ${d === oddsDaysCache.latest ? 'selected' : ''}>${d}${d === oddsDaysCache.latest ? '（最近）' : ''}</option>`).join('')
+      : '<option value="">（用最近交易日）</option>';
+  } catch (_) {
+    el('odds-day').innerHTML = '<option value="">（用最近交易日）</option>';
+  }
+
+  el('run-odds').onclick = async () => {
+    const btn = el('run-odds');
+    const status = el('odds-status');
+    const out = el('odds-out');
+    btn.disabled = true;
+    out.innerHTML = '';
+    status.textContent = '正在计算历史同类信号的胜率…';
+    try {
+      const day = el('odds-day').value || null;
+      const report = await api.signalOdds({
+        day,
+        params: paramsTree,
+        lookback_days: Number(el('odds-lookback').value),
+      });
+      status.textContent = `已完成：参考日 ${report.as_of}，共 ${report.candidate_count} 只候选股`;
+      out.innerHTML = renderOdds(report);
+      bindOddsControls();
+      el('tab-odds').classList.add('done');
+    } catch (e) {
+      status.innerHTML = `<span class="error">计算失败：${e.message}</span>`;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
 /* 启动 */
 layout();
 renderToken();
@@ -284,3 +347,4 @@ renderPull();
 renderStrategy();
 renderBacktest();
 renderResult();
+renderOddsStep();

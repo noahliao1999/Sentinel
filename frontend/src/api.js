@@ -36,4 +36,8 @@ export const api = {
   }),
   backtestStatus: (taskId) => request(`/api/v1/backtest/status/${taskId}`),
   backtestReport: (taskId) => request(`/api/v1/backtest/report/${taskId}`),
+  signalOddsDays: () => request('/api/v1/analysis/signal-odds/days'),
+  signalOdds: (payload) => request('/api/v1/analysis/signal-odds', {
+    method: 'POST', body: JSON.stringify(payload),
+  }),
 };

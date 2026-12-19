@@ -1,0 +1,202 @@
+"""信号胜率分析：回答"如果今天按策略出手，这类信号历史上赢面多大"。
+
+和账户级回测的区别（两者互补，不互相替代）：
+- 回测是账户级、连续撮合（持仓上限/买入间隔/冷静期/账户止损），回答"这套策略能赚多少"。
+- 本模块是信号级、逐笔独立模拟，回答"这一个买入信号本身的历史胜率多高"，
+  把结论摆出来，由用户自己决定要不要出手。
+
+口径（务必与策略/回测一致）：
+- 买入信号判定复用 screen_batch.passed_set，与选股、回测完全同一套标准。
+- 目标日当天通过筛选的票 = 今日候选；目标日之前的同类信号 = 历史样本
+  （目标日当天买入的结果尚未可知，不计入样本，避免用未来数据粉饰胜率）。
+- 每个历史信号按其"次日之后"的真实走势模拟：同日既触止盈又触止损按止损先，
+  最多持有 max_hold_days 个交易日，到期按收盘价卖出——与回测引擎卖出顺序一致。
+- 买卖成本复用回测的 CostConfig（佣金/印花税/滑点），用固定名义金额模拟，
+  避免最低 5 元佣金对小资金失真。
+- 防未来函数：信号判断只用当日及之前数据；卖出模拟只用信号日之后数据。
+
+样本数不足时标记 sample_warning，界面须明确提示"样本太少，仅供参考"。
+"""
+
+from dataclasses import dataclass
+from datetime import date
+
+import pandas as pd
+
+from ..backtest.costs import CostConfig, buy_cost, sell_cost
+from ..strategy.params import StrategyParams
+from ..strategy.screen_batch import passed_set
+
+MIN_SAMPLES = 5       # 低于这个数视为样本不足
+NOTIONAL = 100_000.0  # 单笔模拟的名义投入金额（元）
+RECENT_N = 5          # 展示最近几次出手
+
+
+@dataclass
+class Outcome:
+    """历史某一次信号的模拟结果。"""
+
+    signal_day: date
+    sell_day: date
+    pnl_pct: float
+    exit_reason: str
+
+
+@dataclass
+class CandidateOdds:
+    """一只今日候选股的历史信号胜率。"""
+
+    ts_code: str
+    signal_count: int
+    win_rate_pct: float
+    avg_return_pct: float
+    avg_win_pct: float
+    avg_loss_pct: float
+    profit_factor: float | None   # 盈亏比：平均盈利 / 平均亏损绝对值；全胜为 None
+    recent: list[Outcome]
+    sample_warning: bool
+
+
+@dataclass
+class SignalOddsResult:
+    as_of: date
+    lookback_start: date
+    lookback_end: date
+    min_samples: int
+    candidates: list[CandidateOdds]
+
+
+def analyze(data: pd.DataFrame, target_day: date,
+            params: StrategyParams | None = None,
+            costs: CostConfig | None = None) -> SignalOddsResult:
+    """计算目标日候选股的历史信号胜率。
+
+    data: 全市场日线（ts_code, trade_date, open, high, low, close），截至 target_day。
+    target_day: 用户想出手的那一天；当天通过的票作为候选。
+    """
+    params = params or StrategyParams()
+    costs = costs or CostConfig()
+    risk = params.risk
+
+    if data.empty:
+        return SignalOddsResult(target_day, target_day, target_day, MIN_SAMPLES, [])
+
+    d = data.copy()
+    d["trade_date"] = pd.to_datetime(d["trade_date"]).dt.date
+
+    # 同一套信号口径：一次算出所有 (code, day) 是否通过筛选
+    passed = passed_set(d, params)
+
+    # 一次遍历把信号按股票归类：目标日=候选，之前=历史样本。
+    # 避免"对每只候选股扫描整个 passed 集合"的 O(N²) 瓶颈。
+    candidates: set[str] = set()
+    signals_by_code: dict[str, list[date]] = {}
+    for code, day in passed:
+        if day == target_day:
+            candidates.add(code)
+        elif day < target_day:
+            signals_by_code.setdefault(code, []).append(day)
+    if not candidates:
+        return SignalOddsResult(
+            target_day, d["trade_date"].min(), d["trade_date"].max(), MIN_SAMPLES, [],
+        )
+
+    # 只处理候选股；每只票预转成 numpy 数组 + 日期→位置索引，逐笔模拟时 O(1) 定位
+    result: list[CandidateOdds] = []
+    sub = d[d["ts_code"].isin(candidates)]
+    for code, g in sub.groupby("ts_code"):
+        g = g.sort_values("trade_date")
+        days = g["trade_date"].tolist()
+        pos = {day: i for i, day in enumerate(days)}
+        high = g["high"].to_numpy(dtype=float)
+        low = g["low"].to_numpy(dtype=float)
+        close = g["close"].to_numpy(dtype=float)
+        outcomes: list[Outcome] = []
+        for sig_day in sorted(signals_by_code.get(code, [])):
+            i = pos.get(sig_day)
+            if i is None:
+                continue
+            outcome = _simulate_one(i, days, high, low, close, risk, costs)
+            if outcome is not None:  # 数据不足以完成平仓的样本跳过
+                outcomes.append(outcome)
+        result.append(_summarize(code, outcomes))
+
+    # 排序：样本充足优先，再看胜率、样本数，避免 1 战 1 胜虚高排前面误导
+    result.sort(key=lambda c: (not c.sample_warning, c.win_rate_pct, c.signal_count),
+                reverse=True)
+    return SignalOddsResult(
+        as_of=target_day,
+        lookback_start=d["trade_date"].min(),
+        lookback_end=d["trade_date"].max(),
+        min_samples=MIN_SAMPLES,
+        candidates=result,
+    )
+
+
+def _simulate_one(i: int, days: list, high, low, close, risk,
+                  costs: CostConfig) -> Outcome | None:
+    """模拟单个历史信号：i 为信号日在数组中的位置，之后逐日按止盈/止损/到期卖出。
+
+    返回 None 表示后续数据不足以完成这笔交易（不计入样本）。
+    """
+    sig_day = days[i]
+    buy_exec = float(close[i]) * (1 + costs.slippage_pct / 100.0)
+    if buy_exec <= 0:
+        return None
+
+    stop = buy_exec * (1 - risk.stop_loss_pct / 100.0)
+    take = buy_exec * (1 + risk.take_profit_pct / 100.0)
+
+    # 用固定名义金额算费用，与引擎 _open_position / _close_position 同口径
+    shares = int(NOTIONAL // (buy_exec * 100)) * 100
+    if shares <= 0:
+        return None
+    buy_amount = buy_exec * shares
+    buy_fee = buy_cost(buy_amount, costs).total
+
+    n = len(days)
+    max_hold = risk.max_hold_days
+    for j in range(i + 1, n):
+        hold_days = j - i
+        # 同日双触发按止损先（与引擎一致）
+        if low[j] <= stop:
+            return _finish(sig_day, days[j], stop, shares, buy_amount, buy_fee, "止损", costs)
+        if high[j] >= take:
+            return _finish(sig_day, days[j], take, shares, buy_amount, buy_fee, "止盈", costs)
+        if hold_days >= max_hold:
+            return _finish(sig_day, days[j], float(close[j]), shares,
+                           buy_amount, buy_fee, "到期", costs)
+    return None  # 数据用完仍未平仓：样本不完整，排除
+
+
+def _finish(sig_day, sell_day, trigger_price, shares, buy_amount, buy_fee,
+            reason, costs: CostConfig) -> Outcome:
+    sell_exec = trigger_price * (1 - costs.slippage_pct / 100.0)
+    sell_amount = sell_exec * shares
+    sell_fee = sell_cost(sell_amount, costs).total
+    pnl = sell_amount - sell_fee - buy_amount - buy_fee
+    pnl_pct = pnl / (buy_amount + buy_fee) * 100.0 if buy_amount else 0.0
+    return Outcome(sig_day, sell_day, pnl_pct, reason)
+
+
+def _summarize(code: str, outcomes: list[Outcome]) -> CandidateOdds:
+    n = len(outcomes)
+    if n == 0:
+        return CandidateOdds(code, 0, 0.0, 0.0, 0.0, 0.0, None, [], True)
+
+    wins = [o.pnl_pct for o in outcomes if o.pnl_pct > 0]
+    losses = [o.pnl_pct for o in outcomes if o.pnl_pct <= 0]
+    avg_win = sum(wins) / len(wins) if wins else 0.0
+    avg_loss = sum(losses) / len(losses) if losses else 0.0
+    profit_factor = (avg_win / abs(avg_loss)) if losses and avg_loss != 0 else None
+    return CandidateOdds(
+        ts_code=code,
+        signal_count=n,
+        win_rate_pct=len(wins) / n * 100.0,
+        avg_return_pct=sum(o.pnl_pct for o in outcomes) / n,
+        avg_win_pct=avg_win,
+        avg_loss_pct=avg_loss,
+        profit_factor=profit_factor,
+        recent=sorted(outcomes, key=lambda o: o.signal_day)[-RECENT_N:],
+        sample_warning=n < MIN_SAMPLES,
+    )

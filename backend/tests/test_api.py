@@ -142,3 +142,44 @@ def test_token_config_roundtrip(tmp_path, monkeypatch):
     assert client.put("/api/v1/config/token", json={"token": "   "}).status_code == 400
     assert client.delete("/api/v1/config/token").status_code == 200
     assert client.get("/api/v1/config/token").json()["token"] == ""
+
+
+def test_signal_odds_endpoint(monkeypatch):
+    """出手胜率接口：注入一段先跌后涨的日线，返回含胜率字段的报告。"""
+    from datetime import date as D, timedelta
+    from backend.app.api.v1 import signal_odds as so_module
+    from backend.app.services.signal_odds_service import SignalOddsService
+
+    rows = []
+    start = D(2025, 1, 1)
+    for i in range(90):
+        d = start + timedelta(days=i)
+        p = 20.0 - i * 0.25 if i < 40 else 10.0 + (i - 40) * 0.5
+        rows.append({"ts_code": "000001.SZ", "trade_date": d,
+                     "open": p, "high": p + 0.1, "low": p - 0.1, "close": p})
+    fake = MagicMock()
+    fake.daily.return_value = pd.DataFrame(rows)
+    monkeypatch.setattr(so_module, "_service", SignalOddsService(fake))
+
+    r = client.post("/api/v1/analysis/signal-odds", json={"lookback_days": 365})
+    assert r.status_code == 200
+    body = r.json()
+    assert "as_of" in body and "candidates" in body
+    assert body["candidate_count"] == len(body["candidates"])
+    for c in body["candidates"]:
+        assert "win_rate_pct" in c and "profit_factor" in c and "sample_warning" in c
+
+
+def test_signal_odds_no_data_returns_400(monkeypatch):
+    from backend.app.api.v1 import signal_odds as so_module
+    from backend.app.services.signal_odds_service import SignalOddsService
+    fake = MagicMock()
+    fake.daily.return_value = pd.DataFrame()
+    monkeypatch.setattr(so_module, "_service", SignalOddsService(fake))
+    r = client.post("/api/v1/analysis/signal-odds", json={})
+    assert r.status_code == 400
+
+
+def test_signal_odds_rejects_short_lookback():
+    r = client.post("/api/v1/analysis/signal-odds", json={"lookback_days": 10})
+    assert r.status_code == 400

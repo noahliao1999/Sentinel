@@ -111,3 +111,26 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
   color: var(--muted); font-family: monospace; }
 .log-box div { white-space: pre-wrap; }
 .log-box .log-done { color: var(--primary); }
+
+/* 出手胜率 */
+.odds-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 12px; }
+.odds-card { border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: #fff; }
+.odds-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.odds-code { font-size: 15px; font-weight: 600; }
+.odds-verdict { display: inline-block; font-size: 11px; font-weight: 400; padding: 2px 8px; border-radius: 10px; margin-left: 6px; vertical-align: middle; white-space: nowrap; }
+.odds-verdict.good { background: #fdeaea; color: var(--up); }
+.odds-verdict.mid { background: #fff3e0; color: #c77c10; }
+.odds-verdict.bad { background: #e7f6ef; color: var(--down); }
+.odds-verdict.warn { background: var(--bg); color: var(--muted); }
+.odds-win { font-size: 24px; font-weight: 600; text-align: right; line-height: 1.1; }
+.odds-win small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
+.odds-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 12px 0; font-size: 12px; color: var(--muted); }
+.odds-stats span { display: block; font-size: 14px; font-weight: 600; color: var(--text); }
+.odds-recent-wrap { border-top: 1px solid var(--bg); padding-top: 8px; }
+.odds-recent-title { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.odds-recent { font-size: 12px; color: var(--muted); }
+.odds-recent-item { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-variant-numeric: tabular-nums; }
+.odds-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 12px 0 4px; }
+.odds-check { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; margin: 0; cursor: pointer; }
+.odds-check input { width: 16px; height: 16px; }
+.odds-count { font-size: 12px; color: var(--muted); }

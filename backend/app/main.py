@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .api.v1 import analysis, backtest, config, data, strategy
+from .api.v1 import analysis, backtest, config, data, signal_odds, strategy
 
 app = FastAPI(title="Sentinel API", description="中长期趋势股研究与回测系统", version="0.1.0")
 
@@ -26,6 +26,7 @@ app.include_router(config.router, prefix="/api/v1")
 app.include_router(data.router, prefix="/api/v1")
 app.include_router(backtest.router, prefix="/api/v1")
 app.include_router(analysis.router, prefix="/api/v1")
+app.include_router(signal_odds.router, prefix="/api/v1")
 
 
 @app.get("/health")
