@@ -36,13 +36,15 @@ SELECTIONS = [
 ]
 
 # 风控参数（止盈/止损/最多持有天数）
+# 风控参数：止盈 / 止损 / 持有天数 / 同时持仓上限 / 买入间隔 / 亏损冷静期 / 账户止损线
+# 第一组为旧口径（不限制出手、无账户止损），作为对照基准。
 RISKS = [
-    (12.0, 5.0, 10),    # 当前默认
-    (15.0, 8.0, 10),
-    (18.0, 10.0, 15),
-    (10.0, 4.0, 10),
-    (20.0, 8.0, 20),
-    (15.0, 6.0, 15),
+    (12.0, 5.0, 10, 99, 0, 0, 0),
+    (12.0, 5.0, 10, 1, 10, 20, 10),
+    (15.0, 6.0, 15, 1, 15, 30, 10),
+    (18.0, 8.0, 20, 1, 20, 30, 12),
+    (20.0, 8.0, 20, 2, 10, 20, 10),
+    (15.0, 6.0, 15, 1, 20, 40, 8),
 ]
 
 MIN_TRADES = 10
@@ -51,7 +53,7 @@ OUT_DIR = Path("output")
 
 def make_params(sel, risk) -> StrategyParams:
     name, deviation, drawdown, gain = sel
-    tp, sl, hold = risk
+    tp, sl, hold, max_open, gap, cooldown, account_stop = risk
     p = StrategyParams()
     p.trend.max_deviation_pct = deviation
     p.position.min_drawdown_pct = drawdown
@@ -59,13 +61,19 @@ def make_params(sel, risk) -> StrategyParams:
     p.risk.take_profit_pct = tp
     p.risk.stop_loss_pct = sl
     p.risk.max_hold_days = hold
+    p.risk.max_open_positions = max_open
+    p.risk.min_days_between_entries = gap
+    p.risk.cooldown_days_after_loss = cooldown
+    p.risk.account_stop_pct = account_stop
     return p
 
 
 def label(sel, risk) -> str:
     _, deviation, drawdown, gain = sel
-    tp, sl, hold = risk
-    return f"偏离{deviation:g}/回撤{drawdown:g}/涨幅{gain:g} | 止盈{tp:g} 止损{sl:g} 持有{hold}"
+    tp, sl, hold, max_open, gap, cooldown, account_stop = risk
+    return (f"偏离{deviation:g}/回撤{drawdown:g}/涨幅{gain:g} | "
+            f"止盈{tp:g} 止损{sl:g} 持{hold} 仓≤{max_open} 隔{gap}天 "
+            f"冷静{cooldown}天 账户停{account_stop:g}%")
 
 
 def evaluate(frame, params, passed=None) -> dict:
