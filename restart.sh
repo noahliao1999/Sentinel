@@ -62,8 +62,14 @@ start_new() {
     echo "错误：找不到 ${UVICORN}，请先创建虚拟环境并安装依赖。" >&2
     exit 1
   fi
-  echo "正在启动服务（端口 ${PORT}）…"
-  nohup "$UVICORN" backend.app.main:app --reload --port "$PORT" > "$LOG" 2>&1 &
+  echo "正在启动服务（端口 ${PORT}，独立后台进程）…"
+  # macOS 没有 setsid 命令，用 Python 的 os.setsid() 开新会话：
+  # 服务脱离当前终端的进程组与会话，关掉终端也不会被 SIGHUP 带走。
+  # stdin 重定向到 /dev/null，避免后台进程读终端输入而挂起。
+  nohup "$ROOT/.venv/bin/python" -c \
+    'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' \
+    "$UVICORN" backend.app.main:app --port "$PORT" \
+    </dev/null >> "$LOG" 2>&1 &
   local new_pid=$!
 
   # 等待健康检查确认真正起来（最多 15 秒）
