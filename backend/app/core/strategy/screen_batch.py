@@ -67,3 +67,50 @@ def passed_set(data: pd.DataFrame, params: StrategyParams | None = None,
             result.add((code, day))
 
     return result
+
+
+def candidate_scores(
+    data: pd.DataFrame,
+    params: StrategyParams | None = None,
+    names: dict[str, str] | None = None,
+    passed: set[tuple[str, date]] | None = None,
+) -> dict[tuple[str, date], tuple[float, float]]:
+    """给通过筛选的候选算排序分：(距高点回撤%, 近N日涨幅%)。
+
+    与 passed_set 同口径（复权价、drawdown_window / gain_window）。
+    引擎同一天多只候选而只能开一仓时，按「回撤越深越优先（安全边际大）
+    → 近N日涨幅越小越优先 → 代码升序」排序，避免依赖 DataFrame 行顺序。
+    只对通过筛选的股票计算，控制开销。
+    """
+    params = params or StrategyParams()
+    scores: dict[tuple[str, date], tuple[float, float]] = {}
+    if data.empty:
+        return scores
+    if passed is None:
+        passed = passed_set(data, params, names=names)
+    if not passed:
+        return scores
+
+    d = with_adjusted(data)
+    d["trade_date"] = pd.to_datetime(d["trade_date"]).dt.date
+    codes = {c for c, _ in passed}
+    sub = d[d["ts_code"].isin(codes)]
+    dd_window = params.position.drawdown_window
+    gain_window = params.position.gain_window
+    for code, g in sub.groupby("ts_code", sort=False):
+        g = g.sort_values("trade_date", kind="mergesort")
+        high = g["adj_high"].astype(float)
+        close = g["adj_close"].astype(float)
+        peak = (high.rolling(dd_window, min_periods=1).max()
+                if dd_window > 0 else high.cummax())
+        drawdown = (peak - high) / peak.where(peak != 0) * 100
+        prev = close.shift(gain_window - 1)
+        gain = (close - prev) / prev.where(prev != 0) * 100
+        for day, dd, gn in zip(g["trade_date"], drawdown, gain):
+            key = (code, day)
+            if key in passed:
+                scores[key] = (
+                    float(dd) if dd == dd else 0.0,
+                    float(gn) if gn == gn else 0.0,
+                )
+    return scores

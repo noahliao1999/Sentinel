@@ -12,7 +12,8 @@ from ..core.backtest.engine import BacktestEngine
 from ..core.backtest import metrics
 from ..core.strategy.params import StrategyParams
 from ..schemas.backtest import (
-    BacktestMetrics, BacktestReport, BenchmarkItem, EquityPoint, TradeItem,
+    BacktestMetrics, BacktestReport, BenchmarkItem, EquityPoint,
+    MonthlyReturnItem, TradeItem,
 )
 
 
@@ -88,9 +89,17 @@ class BacktestService:
         benchmark = self._benchmark(start, end, result)
         equal_weight = self._equal_weight(frame, result)
 
+        # 6. 月度收益（按月权益变化，首月基准为初始资金）
+        monthly = [
+            MonthlyReturnItem(month=month, return_pct=round(ret, 2),
+                              equity=round(equity, 2))
+            for month, ret, equity in metrics.monthly_returns(result)
+        ]
+
         return BacktestReport(metrics=report_metrics, equity_curve=curve,
                               trades=trades, benchmark=benchmark,
-                              equal_weight=equal_weight)
+                              equal_weight=equal_weight,
+                              monthly_returns=monthly)
 
     def _names(self) -> dict[str, str]:
         """取股票名称映射；数据服务不支持或异常时返回空字典。"""

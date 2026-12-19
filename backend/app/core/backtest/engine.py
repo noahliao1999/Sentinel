@@ -18,7 +18,7 @@ import pandas as pd
 from ..market_rules import is_sealed_limit_down, is_sealed_limit_up
 from ..strategy.params import StrategyParams
 from ..strategy.regime import regime_map
-from ..strategy.screen_batch import passed_set
+from ..strategy.screen_batch import candidate_scores, passed_set
 from .adjust import with_adjusted
 from .costs import CostConfig, buy_cost, sell_cost
 from .models import Account, Position, Trade
@@ -88,6 +88,18 @@ class BacktestEngine:
             passed = passed_set(data, self.params, names=self._names)
         if on_log:
             on_log(f"选股筛选完成：区间内共有 {len(passed):,} 个「股票-交易日」通过筛选")
+
+        # 同一天出现多只候选时的排序分：只在真的存在多信号日才计算，
+        # 避免参数寻优时为空排名白算一遍。
+        candidate_rank: dict[tuple[str, date], tuple[float, float]] = {}
+        per_day: dict[date, int] = {}
+        for _, d in passed:
+            per_day[d] = per_day.get(d, 0) + 1
+        if any(v > 1 for v in per_day.values()):
+            candidate_rank = candidate_scores(
+                data, self.params, names=self._names, passed=passed)
+            if on_log:
+                on_log("同日多只候选时按「回撤越深越优先 → 近N日涨幅越小 → 代码升序」排序，只取第一只")
 
         # 支撑位离场：预计算每只票每个交易日"前 N 日最低价"（不含当日，防未来函数）
         supports: dict[tuple[str, date], float] = {}
@@ -224,9 +236,18 @@ class BacktestEngine:
 
             if can_buy:
                 budget = equity_now * risk.position_size_pct / 100.0
-                for code, bar in bars.items():
-                    if code in account.positions or (code, day) not in passed:
-                        continue
+                candidates = [
+                    code for code in bars
+                    if code not in account.positions and (code, day) in passed
+                ]
+                if len(candidates) > 1:
+                    candidates.sort(key=lambda c: (
+                        -candidate_rank.get((c, day), (0.0, 0.0))[0],
+                        candidate_rank.get((c, day), (0.0, 0.0))[1],
+                        c,
+                    ))
+                for code in candidates:
+                    bar = bars[code]
                     close = float(bar.close)
                     if close <= 0:
                         continue

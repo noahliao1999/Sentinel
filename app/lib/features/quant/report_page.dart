@@ -80,6 +80,48 @@ class ReportPage extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             SectionCard(
+              title: '月度收益',
+              subtitle: '按月权益变化，红涨绿跌；首月基准为初始资金，其后为上月最后交易日权益',
+              children: report.monthlyReturns.isEmpty
+                  ? const [EmptyHint(text: '本次回测没有月度收益数据')]
+                  : [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: report.monthlyReturns.map((m) {
+                          final up = m.returnPct >= 0;
+                          final color = up ? AppColors.up : AppColors.down;
+                          return Container(
+                            width: 96,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                  color: color.withValues(alpha: 0.30)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(m.month,
+                                    style: const TextStyle(
+                                        fontSize: 11, color: AppColors.muted)),
+                                const SizedBox(height: 4),
+                                Text(signedPct(m.returnPct),
+                                    style: AppTheme.number.copyWith(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: color)),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+            ),
+            const SizedBox(height: 16),
+            SectionCard(
               title: '交易明细',
               subtitle: '共 ${report.trades.length} 笔',
               children: report.trades.isEmpty

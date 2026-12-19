@@ -182,3 +182,33 @@ def max_consecutive_losses(result: BacktestResult) -> int:
         else:
             cur = 0
     return best
+
+
+def monthly_returns(result: BacktestResult) -> list[tuple[str, float, float]]:
+    """按月聚合权益：返回 [(YYYY-MM, 当月收益率%, 月末权益)]。
+
+    - 首月基准为初始资金，其后各月基准为上月最后一个交易日权益；
+    - 当月收益率 = 月末权益 / 上月末权益 - 1；
+    - 权益曲线按交易日升序（引擎保证）。
+    """
+    out: list[tuple[str, float, float]] = []
+    if not result.equity_curve:
+        return out
+    prev_equity = result.initial_cash
+    current_month = ""
+    month_end_equity = prev_equity
+    for point in result.equity_curve:
+        month = point.day.strftime("%Y-%m")
+        if not current_month:
+            current_month = month
+        elif month != current_month:
+            ret = ((month_end_equity / prev_equity - 1.0) * 100.0
+                   if prev_equity > 0 else 0.0)
+            out.append((current_month, ret, month_end_equity))
+            prev_equity = month_end_equity
+            current_month = month
+        month_end_equity = point.equity
+    ret = ((month_end_equity / prev_equity - 1.0) * 100.0
+           if prev_equity > 0 else 0.0)
+    out.append((current_month, ret, month_end_equity))
+    return out

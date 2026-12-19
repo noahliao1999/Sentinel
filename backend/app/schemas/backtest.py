@@ -52,6 +52,14 @@ class BenchmarkItem(BaseModel):
     excess_pct: float
 
 
+class MonthlyReturnItem(BaseModel):
+    """单月收益：首月基准为初始资金，其后为上月最后一个交易日权益。"""
+
+    month: str          # YYYY-MM
+    return_pct: float
+    equity: float
+
+
 class BacktestReport(BaseModel):
     """完整回测报告：界面一次拿到所有展示所需数据。"""
 
@@ -60,3 +68,4 @@ class BacktestReport(BaseModel):
     trades: list[TradeItem]
     benchmark: BenchmarkItem | None = None
     equal_weight: BenchmarkItem | None = None  # 全市场等权基准（本地日线自算）
+    monthly_returns: list[MonthlyReturnItem] = []

@@ -262,6 +262,24 @@ class BenchmarkInfo {
       );
 }
 
+class MonthlyReturn {
+  MonthlyReturn({
+    required this.month,
+    required this.returnPct,
+    required this.equity,
+  });
+
+  final String month;
+  final double returnPct;
+  final double equity;
+
+  factory MonthlyReturn.fromJson(Map<String, dynamic> json) => MonthlyReturn(
+        month: json['month']?.toString() ?? '',
+        returnPct: asDouble(json['return_pct']),
+        equity: asDouble(json['equity']),
+      );
+}
+
 class BacktestReport {
   BacktestReport({
     required this.metrics,
@@ -269,6 +287,7 @@ class BacktestReport {
     required this.trades,
     this.benchmark,
     this.equalWeight,
+    this.monthlyReturns = const [],
   });
 
   final BacktestMetrics metrics;
@@ -276,6 +295,7 @@ class BacktestReport {
   final List<TradeRow> trades;
   final BenchmarkInfo? benchmark;
   final BenchmarkInfo? equalWeight;
+  final List<MonthlyReturn> monthlyReturns;
 
   factory BacktestReport.fromJson(Map<String, dynamic> json) => BacktestReport(
         metrics: BacktestMetrics.fromJson(
@@ -296,5 +316,9 @@ class BacktestReport {
             ? null
             : BenchmarkInfo.fromJson(
                 Map<String, dynamic>.from(json['equal_weight'] as Map)),
+        monthlyReturns: ((json['monthly_returns'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => MonthlyReturn.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
       );
 }
