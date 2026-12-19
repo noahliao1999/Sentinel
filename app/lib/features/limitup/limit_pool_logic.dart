@@ -166,6 +166,16 @@ List<LimitPoolItem> applyPoolFilter(
         ? items
         : items.where((x) => matchPoolFilter(x, pool, filterId)).toList();
 
+/// 金额（单位：万元）格式化为带单位的易读文本：
+/// ≥1 亿元显示「x.xx亿」，否则显示「x万」；无数据显示「—」。
+String amountLabel(double? wan) {
+  if (wan == null || wan.isNaN) return '—';
+  if (wan.abs() >= 10000) {
+    return '${(wan / 10000).toStringAsFixed(2)}亿';
+  }
+  return '${wan.toStringAsFixed(0)}万';
+}
+
 /// 按名称/代码/行业模糊搜索。
 List<LimitPoolItem> searchPoolItems(List<LimitPoolItem> items, String keyword) {
   final k = keyword.trim().toLowerCase();

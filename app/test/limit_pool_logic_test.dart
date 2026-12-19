@@ -160,6 +160,15 @@ void main() {
     expect(applyPoolFilter(snap.brokenDown, 3, 'chinext').single.name, '*ST开元');
   });
 
+  test('金额列带单位：不足 1 亿显示 xx万，达到 1 亿显示 x.xx亿', () {
+    expect(amountLabel(3499.3), '3499万');
+    expect(amountLabel(91656), '9.17亿');
+    expect(amountLabel(10000), '1.00亿');
+    expect(amountLabel(9999), '9999万');
+    expect(amountLabel(0), '0万');
+    expect(amountLabel(null), '—');
+  });
+
   test('本地日线近似时隐藏依赖开板次数的筛选项', () {
     final snap = LimitPoolsSnapshot.fromJson(_snapshotJson(eastmoney: false));
     expect(snap.fromEastmoney, isFalse);

@@ -403,6 +403,12 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         style: AppTheme.number,
       ));
 
+  /// 金额列：自动带单位（≥1 亿显示「x.xx亿」，否则「x万」）。
+  DataCell _amountCell(double? wan) => DataCell(Text(
+        amountLabel(wan),
+        style: AppTheme.number,
+      ));
+
   DataCell _textCell(String s) => DataCell(Text(s.isEmpty ? '—' : s));
 
   DataCell _timeCell(String t) => DataCell(Text(t.isEmpty ? '—' : t,
@@ -445,8 +451,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('首次封板')),
         DataColumn(label: Text('最后封板')),
         DataColumn(label: Text('回封次数')),
-        DataColumn(label: Text('封单额(万)')),
-        DataColumn(label: Text('成交额(万)')),
+        DataColumn(label: Text('封单额')),
+        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('收盘')),
         DataColumn(label: Text('涨幅')),
@@ -470,8 +476,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
           _timeCell(x.lastTime),
           DataCell(Text(x.openTimes == null ? '—' : '${x.openTimes} 次',
               style: AppTheme.number)),
-          _numCell(x.fundWan, digits: 0),
-          _numCell(x.amountWan, digits: 0),
+          _amountCell(x.fundWan),
+          _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
           _numCell(x.close),
           _pctCell(x.pctChg),
@@ -496,7 +502,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('涨停价')),
         DataColumn(label: Text('收盘')),
         DataColumn(label: Text('涨幅')),
-        DataColumn(label: Text('成交额(万)')),
+        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('行业')),
         DataColumn(label: Text('涨停统计')),
@@ -518,7 +524,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
           _numCell(x.limitPrice),
           _numCell(x.close),
           _pctCell(x.pctChg),
-          _numCell(x.amountWan, digits: 0),
+          _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
           _textCell(x.industry),
           _textCell(x.stat),
@@ -539,8 +545,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('类型')),
         DataColumn(label: Text('最后封板')),
         DataColumn(label: Text('开板次数')),
-        DataColumn(label: Text('封单额(万)')),
-        DataColumn(label: Text('成交额(万)')),
+        DataColumn(label: Text('封单额')),
+        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('收盘')),
         DataColumn(label: Text('跌幅')),
@@ -565,8 +571,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
           _timeCell(x.lastTime),
           DataCell(Text(x.openTimes == null ? '—' : '${x.openTimes} 次',
               style: AppTheme.number)),
-          _numCell(x.fundWan, digits: 0),
-          _numCell(x.amountWan, digits: 0),
+          _amountCell(x.fundWan),
+          _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
           _numCell(x.close),
           _pctCell(x.pctChg),
@@ -588,7 +594,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('跌停价')),
         DataColumn(label: Text('收盘')),
         DataColumn(label: Text('涨跌幅')),
-        DataColumn(label: Text('成交额(万)')),
+        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('昨日连跌')),
         DataColumn(label: Text('行业')),
       ],
@@ -600,7 +606,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
           _numCell(x.limitPrice),
           _numCell(x.close),
           _pctCell(x.pctChg),
-          _numCell(x.amountWan, digits: 0),
+          _amountCell(x.amountWan),
           DataCell(prev <= 0
               ? const Text('—')
               : StatusChip(label: '昨$prev连跌', color: AppColors.down)),
