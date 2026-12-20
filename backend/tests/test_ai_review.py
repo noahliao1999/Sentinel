@@ -109,3 +109,7 @@ def test_endpoint_normalization():
     assert review_api._endpoint("https://x") == "https://x/v1/chat/completions"
     assert review_api._endpoint("https://x/v1/chat/completions") == \
         "https://x/v1/chat/completions"
+    assert review_api._endpoint("https://open.bigmodel.cn/api/paas/v4/") == \
+        "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+    assert review_api._endpoint("https://dashscope.aliyuncs.com/compatible-mode/v1") == \
+        "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"

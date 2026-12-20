@@ -5,6 +5,55 @@ import '../../core/app_theme.dart';
 import '../../core/ui.dart';
 import '../analysis/market_repository.dart';
 
+/// 常用 OpenAI 兼容服务商预设。地址和模型名按各家官方文档填写，
+/// 用户仍可手动改成自己的专属域名或其他模型。
+class LlmPreset {
+  const LlmPreset({
+    required this.label,
+    required this.baseUrl,
+    required this.model,
+    required this.note,
+  });
+
+  final String label;
+  final String baseUrl;
+  final String model;
+  final String note;
+}
+
+const List<LlmPreset> kLlmPresets = [
+  LlmPreset(
+    label: '智谱 GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4/',
+    model: 'glm-5.4',
+    note: '可改：glm-4.7-flash（免费）、glm-5.3-flash。',
+  ),
+  LlmPreset(
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-flash',
+    note: '可改：deepseek-v4-pro（更强，费用更高）。',
+  ),
+  LlmPreset(
+    label: '通义千问',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus',
+    note: '按量付费北京域名；其他地域或业务空间专属域名请手动修改。',
+  ),
+  LlmPreset(
+    label: 'Kimi',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'kimi-k3',
+    note: '可改：kimi-k3.1-pro（旗舰）。',
+  ),
+  LlmPreset(
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    note: '也可填写任意 OpenAI 兼容的中转或自建服务地址。',
+  ),
+];
+
 /// 大模型连接设置：OpenAI 兼容接口，配置只保存在运行后端的本机。
 /// API Key 不回传前端明文；留空保存表示沿用已保存的密钥。
 class SettingsPage extends StatefulWidget {
@@ -123,6 +172,30 @@ class _SettingsPageState extends State<SettingsPage> {
     _load();
   }
 
+  LlmPreset? _matchedPreset() {
+    final current = _base.text.trim().replaceAll(RegExp(r'/+$'), '');
+    for (final preset in kLlmPresets) {
+      if (current == preset.baseUrl.replaceAll(RegExp(r'/+$'), '')) {
+        return preset;
+      }
+    }
+    return null;
+  }
+
+  void _applyPreset(LlmPreset preset) {
+    if (_base.text.trim() == preset.baseUrl &&
+        _model.text.trim() == preset.model) {
+      return;
+    }
+    setState(() {
+      _base.text = preset.baseUrl;
+      _model.text = preset.model;
+      _key.clear();
+      _error = null;
+      _savedHint = '已切换到 ${preset.label}，请填写该平台的 API Key。';
+    });
+  }
+
   Widget _field(String label, TextEditingController controller,
       {bool obscure = false, String? hint, Widget? suffix}) {
     return Padding(
@@ -152,6 +225,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final currentPreset = _matchedPreset();
     return Scaffold(
       appBar: AppBar(
         title: const Text('设置 · 大模型'),
@@ -169,12 +243,42 @@ class _SettingsPageState extends State<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SectionCard(
+                    title: '常用服务商',
+                    subtitle: '点一下填入地址和推荐模型名；API Key 不跨平台通用，切换后请重新填写。',
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final preset in kLlmPresets)
+                            ChoiceChip(
+                              label: Text(preset.label),
+                              selected: currentPreset == preset,
+                              onSelected: _saving
+                                  ? null
+                                  : (_) => _applyPreset(preset),
+                            ),
+                        ],
+                      ),
+                      if (currentPreset != null) ...[
+                        const SizedBox(height: 10),
+                        Text(currentPreset.note,
+                            style: const TextStyle(
+                                fontSize: 11,
+                                color: AppColors.muted,
+                                height: 1.5)),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SectionCard(
                     title: 'OpenAI 兼容接口',
                     subtitle: '详情页「AI 研判」会把本地真实统计发到这个接口；密钥只保存在本机。',
                     children: [
                       _field('API 地址', _base,
-                          hint: 'https://api.example.com/v1'),
-                      _field('模型名', _model, hint: 'gpt-4o-mini / qwen-plus 等'),
+                          hint: 'https://api.deepseek.com 等，可从上方选择'),
+                      _field('模型名', _model,
+                          hint: 'glm-5.4 / deepseek-flash / qwen-plus 等'),
                       _field('API Key', _key,
                           obscure: _obscure,
                           hint: _savedHint ?? '',
