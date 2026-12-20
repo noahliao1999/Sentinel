@@ -11,7 +11,8 @@ from fastapi import APIRouter, HTTPException
 
 from data.service import DataService
 
-from ...core.analysis import limit_pools, market, sentiment
+from ...core.analysis import limit_pools, market, market_macro, sentiment
+from ...services import news_service
 from ...services.token_store import load_token
 
 router = APIRouter(prefix="/analysis", tags=["分析"])
@@ -163,6 +164,51 @@ def market_watch(codes: str = "", day: date | None = None):
         return market.watch_quotes(wanted, day)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"读取行情失败：{exc}")
+
+
+@router.get("/market/macro")
+def market_macro_snapshot(day: date | None = None, news: bool = True):
+    """大盘宏观快照：指数与量能、资金流向、情绪结构、消息与政策。
+
+    指数/资金流按目标日真实历史接口取数；情绪结构复用本地打板池同源口径；
+    消息面抓公开资讯（news=false 可关闭以加速）。单项失败只降级该项，不编造数值。
+    """
+    target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
+    day_iso = target.isoformat()
+    try:
+        out = market_macro.macro_snapshot(day_iso)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"计算大盘宏观数据失败：{exc}")
+
+    # 情绪结构：复用与打板页同源的情绪面板（涨停/跌停/炸板/连板/宽度/溢价/择时）
+    try:
+        sm = _sentiment_cached(day_iso, 10, 20)
+        out["emotion"] = {
+            "available": True,
+            "涨停家数": sm.get("limit_up"), "跌停家数": sm.get("limit_down"),
+            "封板家数": sm.get("sealed_up"), "炸板数": sm.get("broken"),
+            "炸板率%": sm.get("broken_rate"), "连板高度": sm.get("max_board"),
+            "上涨家数": sm.get("up"), "下跌家数": sm.get("down"),
+            "市场宽度%": sm.get("breadth_pct"),
+            "昨日涨停溢价%": sm.get("premium_pct"),
+            "择时状态": sm.get("regime"), "regime_note": sm.get("regime_note"),
+            "source": sm.get("source", "local_daily"),
+        }
+    except Exception as exc:
+        out["emotion"] = {"available": False, "note": f"情绪结构计算失败：{type(exc).__name__}"}
+
+    # 消息与政策
+    out["news"] = (news_service.macro_news(day_iso) if news else
+                   {"available": False, "items": [], "note": "本次未请求消息面"})
+    out["dimensions"] = {
+        "指数与量能": out["indices"]["available"],
+        "资金流向": out["funds"]["available"],
+        "情绪结构": out["emotion"]["available"],
+        "消息与政策": out["news"]["available"],
+    }
+    return out
 
 
 @router.get("/market/limitpools")

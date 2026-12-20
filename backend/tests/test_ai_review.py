@@ -73,11 +73,19 @@ def test_ai_review_packages_data_and_returns_model_text():
 
         text = ""
 
+    context = {
+        "大盘宏观": {"指数与量能": {"量能": {"两市成交额亿元": 13466.4}}},
+        "个股消息面": {"可用": True, "新闻": [
+            {"时间": "2026-12-18 22:08:00", "标题": "康强电子获北向资金净买入", "摘要": "x", "来源": "证券时报"}]},
+        "大盘消息面": {"可用": True, "新闻": []},
+        "说明": "测试",
+    }
     with patch.object(review_api.llm_store, "load_config", return_value={
         "base_url": "https://api.example.com/v1", "api_key": "sk-secret",
         "model": "gpt-4o-mini",
     }), patch.object(review_api.next_limit, "detail", return_value=detail), \
          patch.object(review_api.dist_module, "distribution", side_effect=fake_dist), \
+         patch.object(review_api, "_context_payload", return_value=context), \
          patch.object(review_api.httpx, "post", return_value=FakeResponse()) as post:
         r = client.post("/api/v1/analysis/stock/ai-review", json={
             "code": "002119", "day": "2026-12-18", "dimensions": ["fund", "tech"],
@@ -92,6 +100,9 @@ def test_ai_review_packages_data_and_returns_model_text():
     prompt = kwargs["json"]["messages"][1]["content"]
     assert "康强电子" in prompt and "58.5" in prompt and "16.0" in prompt
     assert "资金面 + 技术面" in prompt
+    # 消息面与大盘宏观确实打包进 prompt
+    assert "大盘宏观" in prompt and "康强电子获北向资金净买入" in prompt
+    assert "13466.4" in prompt
     assert post.call_args.args[0] == "https://api.example.com/v1/chat/completions"
 
 

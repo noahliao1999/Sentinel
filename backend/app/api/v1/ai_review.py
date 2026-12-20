@@ -17,19 +17,22 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ...core.analysis import next_limit
+from ...core.analysis import market_macro, next_limit
 from ...core.analysis import return_distribution as dist_module
-from ...services import llm_store
+from ...services import llm_store, news_service
 
 router = APIRouter(prefix="/analysis/stock", tags=["个股详情"])
 
 SYSTEM_PROMPT = (
     "你是 A 股短线交易研究员。用户会提供一只股票某交易日的本地真实日线统计、"
-    "次日涨停经验概率、资金/技术/情绪三维分数，以及按同状态历史样本计算的次日涨幅分布。"
-    "请严格基于给出的数据做研判，不要编造没有提供的数值。输出简洁的中文 markdown，"
-    "包含：① 次日上涨/下跌的概率判断与依据（引用具体数值）；"
-    "② 资金面、技术面、情绪面各自的关键信号；③ 风险提示与次日需要盯盘的触发条件。"
-    "明确说明这些是历史经验频率而非预测，不构成投资建议。控制在 400 字以内。"
+    "次日涨停经验概率、资金/技术/情绪三维分数、按同状态历史样本计算的次日涨幅分布，"
+    "以及当日大盘宏观环境（指数与量能、资金流向、情绪结构）和该股/大盘的公开消息面。"
+    "请严格基于给出的数据做研判，不要编造没有提供的数值；消息面只作辅助参考，"
+    "注意其发布时间不得晚于目标日。输出简洁的中文 markdown，包含："
+    "① 次日上涨/下跌的概率判断与依据（引用具体数值）；"
+    "② 资金面、技术面、情绪面各自的关键信号；"
+    "③ 大盘环境对该股的影响（宏观与消息面）；④ 风险提示与次日盯盘触发条件。"
+    "明确说明历史概率是经验频率而非预测、消息面未经核实，不构成投资建议。控制在 550 字以内。"
 )
 
 
@@ -127,6 +130,47 @@ def _payload(detail: dict, dims: list[str]) -> dict:
     }
 
 
+def _context_payload(code: str, target: date) -> dict:
+    """个股当日的大盘宏观 + 消息面摘要；单项失败降级为空，不影响研判主体。"""
+    day_iso = target.isoformat()
+    macro = {}
+    try:
+        snap = market_macro.macro_snapshot(day_iso)
+        macro = {
+            "指数与量能": {
+                "指数": snap["indices"]["indices"],
+                "量能": snap["indices"]["volume"],
+            },
+            "资金流向": {
+                "主力净流入": snap["funds"]["main_flow"],
+                "北向资金": {"可用": snap["funds"]["northbound"]["available"],
+                             "说明": snap["funds"]["northbound"]["note"]},
+                "融资余额": {"可用": snap["funds"]["margin"]["available"],
+                             "说明": snap["funds"]["margin"]["note"]},
+            },
+        }
+    except Exception as exc:
+        macro = {"note": f"大盘宏观数据获取失败：{type(exc).__name__}"}
+    stock_n = news_service.stock_news(code, day_iso, limit=6)
+    market_n = news_service.macro_news(day_iso, limit=6)
+    return {
+        "大盘宏观": macro,
+        "个股消息面": {
+            "可用": stock_n["available"], "来源": stock_n["source"],
+            "新闻": [{"时间": i["time"], "标题": i["title"],
+                      "摘要": i["summary"], "来源": i["source"]}
+                     for i in stock_n["items"]],
+        },
+        "大盘消息面": {
+            "可用": market_n["available"], "来源": market_n["source"],
+            "新闻": [{"时间": i["time"], "标题": i["title"],
+                      "摘要": i["summary"], "来源": i["source"]}
+                     for i in market_n["items"]],
+        },
+        "说明": "消息面为公开网页资讯，可能未经核实，仅供辅助参考，不构成投资建议。",
+    }
+
+
 def _endpoint(base_url: str) -> str:
     base = base_url.rstrip("/")
     if base.endswith("/chat/completions"):
@@ -162,8 +206,10 @@ def ai_review(payload: AIReviewRequest):
                             detail=detail.get("note") or "该股在目标日无可用行情")
 
     data = _payload(detail, dims)
+    data["大盘与消息面"] = _context_payload(code, target)
     user_prompt = (
-        "请分析以下个股数据（均为收盘后本地真实日线统计）：\n"
+        "请分析以下个股数据（个股统计为收盘后本地真实日线；大盘指标按目标日取数；"
+        "消息面为目标日及之前的公开资讯）：\n"
         + json.dumps(data, ensure_ascii=False, default=str)
     )
     headers = {"Content-Type": "application/json"}
