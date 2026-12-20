@@ -71,10 +71,6 @@ class _SentinelAppState extends State<SentinelApp> {
         icon: Icon(Icons.account_balance_wallet_outlined),
         selectedIcon: Icon(Icons.account_balance_wallet),
         label: Text('资金管理')),
-    NavigationRailDestination(
-        icon: Icon(Icons.settings_outlined),
-        selectedIcon: Icon(Icons.settings),
-        label: Text('设置')),
   ];
 
   void _openSettings([SettingsTab? tab]) {
@@ -98,7 +94,8 @@ class _SentinelAppState extends State<SentinelApp> {
         body: Row(
           children: [
             NavigationRail(
-              selectedIndex: _index,
+              // 设置页不在主导航中，只由左下角齿轮进入；停在设置页时无导航项高亮
+              selectedIndex: _index < _moduleCount ? _index : null,
               onDestinationSelected: (value) => setState(() {
                 // 每次切到资金管理都重新读取本地账户，确保打板页写入的计划持仓立即出现
                 if (value == 4 && _index != 4) _fundsEpoch++;
@@ -169,7 +166,15 @@ class _SentinelAppState extends State<SentinelApp> {
                           IconButton(
                             tooltip: '设置',
                             onPressed: () => _openSettings(),
-                            icon: const Icon(Icons.settings_outlined, size: 18),
+                            icon: Icon(
+                              _index == _moduleCount
+                                  ? Icons.settings
+                                  : Icons.settings_outlined,
+                              size: 18,
+                              color: _index == _moduleCount
+                                  ? AppColors.primary
+                                  : null,
+                            ),
                           ),
                           IconButton(
                             onPressed: () => showAboutDialog(
