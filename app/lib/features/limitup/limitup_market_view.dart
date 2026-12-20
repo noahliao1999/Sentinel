@@ -591,6 +591,12 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         style: AppTheme.number,
       ));
 
+  /// 金额列：自动带单位（≥1 亿显示「x.xx亿」，否则「x万」）。
+  DataCell _amountCell(double? wan) => DataCell(Text(
+        amountLabel(wan),
+        style: AppTheme.number,
+      ));
+
   DataCell _textCell(String s) => DataCell(Text(s.isEmpty ? '—' : s));
 
   /// 收盘价 + 涨跌幅（上下两行，省一列且保留红涨绿跌）。
@@ -648,6 +654,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('连板')),
         DataColumn(label: Text('类型')),
+        DataColumn(label: Text('封单额')),
+        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('收盘 / 涨幅')),
         DataColumn(label: Text('行业')),
@@ -665,6 +673,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
                     : AppColors.primary,
           )),
           DataCell(_ztTypeChip(x)),
+          _amountCell(x.fundWan),
+          _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
           _priceCell(x),
           _textCell(x.industry),
@@ -684,6 +694,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('炸板次数')),
         DataColumn(label: Text('昨日连板')),
+        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('收盘 / 涨幅')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('行业')),
@@ -701,6 +712,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
               : StatusChip(
                   label: prev == 1 ? '昨日首板' : '昨${prev}连板',
                   color: prev >= 2 ? AppColors.up : AppColors.primary)),
+          _amountCell(x.amountWan),
           _priceCell(x),
           _numCell(x.turnoverRate, digits: 1),
           _textCell(x.industry),
@@ -720,6 +732,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('连续跌停')),
         DataColumn(label: Text('类型')),
+        DataColumn(label: Text('封单额')),
+        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('收盘 / 跌幅')),
         DataColumn(label: Text('行业')),
@@ -741,6 +755,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
               label: '$d 连跌',
               color: d >= 2 ? AppColors.down : AppColors.muted)),
           DataCell(typeChip),
+          _amountCell(x.fundWan),
+          _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
           _priceCell(x),
           _textCell(x.industry),
@@ -760,6 +776,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('最低跌幅')),
         DataColumn(label: Text('收盘 / 涨跌幅')),
+        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('昨日连跌')),
         DataColumn(label: Text('行业')),
       ],
@@ -769,6 +786,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
           _nameCell(x),
           _pctCell(x.lowPct),
           _priceCell(x),
+          _amountCell(x.amountWan),
           DataCell(prev <= 0
               ? const Text('—')
               : StatusChip(label: '昨$prev连跌', color: AppColors.down)),

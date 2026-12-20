@@ -135,16 +135,16 @@ void main() {
     expect(find.text('一字板 1 · 50.0%'), findsOneWidget);
     expect(find.text('回封 1 · 50.0%'), findsOneWidget);
 
-    // 表格内容：只保留重点列，封板时间/封单额/成交额/涨停统计已移到详情页
+    // 表格内容：保留封单额/成交额，封板时间与涨停统计仍在详情页
     expect(find.text('国光电器'), findsOneWidget);
     expect(find.text('一字板'), findsOneWidget);
     expect(find.text('回封5次'), findsOneWidget);
+    expect(find.text('封单额'), findsWidgets);
+    expect(find.text('成交额'), findsWidgets);
     expect(find.text('封板时间'), findsNothing);
-    expect(find.text('封单额'), findsNothing);
-    expect(find.text('成交额'), findsNothing);
     expect(find.text('涨停统计'), findsNothing);
-    expect(find.text('3.35亿'), findsNothing);
-    expect(find.text('3499万'), findsNothing);
+    expect(find.text('3.35亿'), findsWidgets);
+    expect(find.text('3499万'), findsWidgets);
 
     // 切换池子
     await tester.tap(find.text('涨停炸板'));
