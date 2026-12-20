@@ -121,6 +121,20 @@ final detailJson = {
     ],
     'note': '资金面为量价代理，分数仅作参考刻度。',
   },
+  'pool_detail': {
+    'available': true,
+    'pool': '涨停板',
+    'source': 'eastmoney',
+    'first_time': '09:25:00',
+    'last_time': '09:25:00',
+    'fund_wan': 3499.3,
+    'amount_wan': 91656.4,
+    'stat': '9天5板',
+    'turnover_rate': 12.1,
+    'open_times': 0,
+    'boards': 3,
+    'note': '来自东方财富盘后榜单',
+  },
 };
 
 Widget _app() => MaterialApp(
@@ -152,6 +166,11 @@ void main() {
     expect(find.textContaining('全市场基准'), findsOneWidget);
     expect(find.text('160 例'), findsOneWidget);
     expect(find.text('55%–70%'), findsOneWidget);
+
+    // 当日打板明细（从列表移到这里）
+    expect(find.text('当日打板明细'), findsOneWidget);
+    expect(find.text('09:25:00'), findsWidgets);
+    expect(find.text('3499万'), findsOneWidget);
 
     // 依据：分层因子
     expect(find.text('概率依据：同特征历史表现'), findsOneWidget);

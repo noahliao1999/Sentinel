@@ -135,13 +135,16 @@ void main() {
     expect(find.text('一字板 1 · 50.0%'), findsOneWidget);
     expect(find.text('回封 1 · 50.0%'), findsOneWidget);
 
-    // 表格内容：名称 + 类型 + 金额带单位
+    // 表格内容：只保留重点列，封板时间/封单额/成交额/涨停统计已移到详情页
     expect(find.text('国光电器'), findsOneWidget);
     expect(find.text('一字板'), findsOneWidget);
     expect(find.text('回封5次'), findsOneWidget);
-    expect(find.text('33454万'), findsNothing);
-    expect(find.text('3.35亿'), findsOneWidget);
-    expect(find.text('3499万'), findsOneWidget);
+    expect(find.text('封板时间'), findsNothing);
+    expect(find.text('封单额'), findsNothing);
+    expect(find.text('成交额'), findsNothing);
+    expect(find.text('涨停统计'), findsNothing);
+    expect(find.text('3.35亿'), findsNothing);
+    expect(find.text('3499万'), findsNothing);
 
     // 切换池子
     await tester.tap(find.text('涨停炸板'));
@@ -169,6 +172,24 @@ void main() {
     expect(tapped, isNotNull);
     expect(tapped!.code, '002045');
     expect(tappedDay, '2026-12-18');
+  });
+
+  testWidgets('整行可点击：点行业单元格也能进详情', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    LimitPoolItem? tapped;
+    await tester.pumpWidget(_app(onStockTap: (item, day) {
+      tapped = item as LimitPoolItem;
+    }));
+    await tester.pumpAndSettle();
+
+    // 点国光电器那一行的行业单元格（非名称列）
+    await tester.tap(find.text('测试行业').first);
+    await tester.pumpAndSettle();
+
+    expect(tapped, isNotNull);
+    expect(tapped!.code, '002045');
   });
 
   testWidgets('窄窗口下不溢出', (tester) async {

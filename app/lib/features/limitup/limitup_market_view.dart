@@ -547,8 +547,17 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     }
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       child: table,
     );
+  }
+
+  /// 整行可点击：给该行每个单元格挂同一个跳转回调。
+  List<DataCell> _tappable(List<DataCell> cells, LimitPoolItem x) {
+    final onTap = widget.onStockTap;
+    if (onTap == null) return cells;
+    final cb = () => onTap(x, selectedDay ?? _snapshot?.date ?? '');
+    return cells.map((c) => DataCell(c.child, onTap: cb)).toList();
   }
 
   static const _headingStyle = TextStyle(
@@ -565,22 +574,14 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [name, code],
     );
-    final onTap = widget.onStockTap;
-    if (onTap == null) return DataCell(child);
-    return DataCell(InkWell(
-      onTap: () => onTap(x, selectedDay ?? _snapshot?.date ?? ''),
-      borderRadius: BorderRadius.circular(4),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            child,
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right, size: 14, color: AppColors.muted),
-          ],
-        ),
-      ),
+    if (widget.onStockTap == null) return DataCell(child);
+    return DataCell(Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        child,
+        const SizedBox(width: 4),
+        const Icon(Icons.chevron_right, size: 14, color: AppColors.muted),
+      ],
     ));
   }
 
@@ -590,37 +591,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         style: AppTheme.number,
       ));
 
-  /// 金额列：自动带单位（≥1 亿显示「x.xx亿」，否则「x万」）。
-  DataCell _amountCell(double? wan) => DataCell(Text(
-        amountLabel(wan),
-        style: AppTheme.number,
-      ));
-
   DataCell _textCell(String s) => DataCell(Text(s.isEmpty ? '—' : s));
-
-  /// 封板时间：首封时间 + 末封时间（相同时只显示一行）。
-  DataCell _timeRangeCell(LimitPoolItem x) {
-    final first = x.firstTime;
-    final last = x.lastTime;
-    if (first.isEmpty && last.isEmpty) return const DataCell(Text('—'));
-    if (first.isEmpty || last.isEmpty || first == last) {
-      return DataCell(Text(first.isEmpty ? last : first,
-          style: AppTheme.number.copyWith(fontSize: 12)));
-    }
-    return DataCell(Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(first, style: AppTheme.number.copyWith(fontSize: 12)),
-        Text('末 $last',
-            style: AppTheme.number
-                .copyWith(fontSize: 10, color: AppColors.muted)),
-      ],
-    ));
-  }
-
-  DataCell _timeCell(String t) => DataCell(Text(t.isEmpty ? '—' : t,
-      style: AppTheme.number.copyWith(fontSize: 12)));
 
   /// 收盘价 + 涨跌幅（上下两行，省一列且保留红涨绿跌）。
   DataCell _priceCell(LimitPoolItem x) {
@@ -668,8 +639,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   Widget _tableLimitUp(List<LimitPoolItem> items) {
     return DataTable(
-      columnSpacing: 14,
-      horizontalMargin: 0,
+      columnSpacing: 16,
+      horizontalMargin: 12,
       headingTextStyle: _headingStyle,
       dataRowMinHeight: 42,
       dataRowMaxHeight: 46,
@@ -677,17 +648,13 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('连板')),
         DataColumn(label: Text('类型')),
-        DataColumn(label: Text('封板时间')),
-        DataColumn(label: Text('封单额')),
-        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('收盘 / 涨幅')),
         DataColumn(label: Text('行业')),
-        DataColumn(label: Text('涨停统计')),
       ],
       rows: items.map((x) {
         final b = x.boards ?? 1;
-        return DataRow(cells: [
+        return DataRow(cells: _tappable([
           _nameCell(x),
           DataCell(StatusChip(
             label: '$b 板',
@@ -698,22 +665,18 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
                     : AppColors.primary,
           )),
           DataCell(_ztTypeChip(x)),
-          _timeRangeCell(x),
-          _amountCell(x.fundWan),
-          _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
           _priceCell(x),
           _textCell(x.industry),
-          _textCell(x.stat),
-        ]);
+        ], x));
       }).toList(),
     );
   }
 
   Widget _tableBrokenUp(List<LimitPoolItem> items) {
     return DataTable(
-      columnSpacing: 14,
-      horizontalMargin: 0,
+      columnSpacing: 16,
+      horizontalMargin: 12,
       headingTextStyle: _headingStyle,
       dataRowMinHeight: 42,
       dataRowMaxHeight: 46,
@@ -721,16 +684,13 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('炸板次数')),
         DataColumn(label: Text('昨日连板')),
-        DataColumn(label: Text('首次触板')),
         DataColumn(label: Text('收盘 / 涨幅')),
-        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('行业')),
-        DataColumn(label: Text('涨停统计')),
       ],
       rows: items.map((x) {
         final prev = x.prevBoards ?? 0;
-        return DataRow(cells: [
+        return DataRow(cells: _tappable([
           _nameCell(x),
           DataCell(x.openTimes == null
               ? const Text('—')
@@ -741,21 +701,18 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
               : StatusChip(
                   label: prev == 1 ? '昨日首板' : '昨${prev}连板',
                   color: prev >= 2 ? AppColors.up : AppColors.primary)),
-          _timeCell(x.firstTime),
           _priceCell(x),
-          _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
           _textCell(x.industry),
-          _textCell(x.stat),
-        ]);
+        ], x));
       }).toList(),
     );
   }
 
   Widget _tableLimitDown(List<LimitPoolItem> items) {
     return DataTable(
-      columnSpacing: 14,
-      horizontalMargin: 0,
+      columnSpacing: 16,
+      horizontalMargin: 12,
       headingTextStyle: _headingStyle,
       dataRowMinHeight: 42,
       dataRowMaxHeight: 46,
@@ -763,9 +720,6 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('连续跌停')),
         DataColumn(label: Text('类型')),
-        DataColumn(label: Text('最后封板')),
-        DataColumn(label: Text('封单额')),
-        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('换手%')),
         DataColumn(label: Text('收盘 / 跌幅')),
         DataColumn(label: Text('行业')),
@@ -781,27 +735,24 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         } else {
           typeChip = const StatusChip(label: '封死', color: AppColors.down);
         }
-        return DataRow(cells: [
+        return DataRow(cells: _tappable([
           _nameCell(x),
           DataCell(StatusChip(
               label: '$d 连跌',
               color: d >= 2 ? AppColors.down : AppColors.muted)),
           DataCell(typeChip),
-          _timeCell(x.lastTime),
-          _amountCell(x.fundWan),
-          _amountCell(x.amountWan),
           _numCell(x.turnoverRate, digits: 1),
           _priceCell(x),
           _textCell(x.industry),
-        ]);
+        ], x));
       }).toList(),
     );
   }
 
   Widget _tableBrokenDown(List<LimitPoolItem> items) {
     return DataTable(
-      columnSpacing: 14,
-      horizontalMargin: 0,
+      columnSpacing: 16,
+      horizontalMargin: 12,
       headingTextStyle: _headingStyle,
       dataRowMinHeight: 42,
       dataRowMaxHeight: 46,
@@ -809,22 +760,20 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         DataColumn(label: Text('名称 / 代码')),
         DataColumn(label: Text('最低跌幅')),
         DataColumn(label: Text('收盘 / 涨跌幅')),
-        DataColumn(label: Text('成交额')),
         DataColumn(label: Text('昨日连跌')),
         DataColumn(label: Text('行业')),
       ],
       rows: items.map((x) {
         final prev = x.prevDownStreak ?? 0;
-        return DataRow(cells: [
+        return DataRow(cells: _tappable([
           _nameCell(x),
           _pctCell(x.lowPct),
           _priceCell(x),
-          _amountCell(x.amountWan),
           DataCell(prev <= 0
               ? const Text('—')
               : StatusChip(label: '昨$prev连跌', color: AppColors.down)),
           _textCell(x.industry),
-        ]);
+        ], x));
       }).toList(),
     );
   }

@@ -104,6 +104,8 @@ class _StockDetailPageState extends State<StockDetailPage> {
                     children: [
                       _quoteStrip(d!),
                       const SizedBox(height: 16),
+                      _poolDetailCard(d),
+                      const SizedBox(height: 16),
                       _oddsCard(d),
                       const SizedBox(height: 16),
                       _factorsCard(d),
@@ -169,6 +171,48 @@ class _StockDetailPageState extends State<StockDetailPage> {
                   color: color ?? AppColors.ink)),
         ],
       );
+
+  // ---------------- 当日打板榜单细节（从列表移到这里） ----------------
+  Widget _poolDetailCard(StockDetail d) {
+    final p = d.poolDetail;
+    if (p == null || !p.available) {
+      return SectionCard(
+        title: '当日打板明细',
+        subtitle: d.date,
+        children: [NoticeBanner(text: p?.note ?? '暂无榜单记录', color: AppColors.muted)],
+      );
+    }
+    final east = p.source == 'eastmoney';
+    return SectionCard(
+      title: '当日打板明细',
+      subtitle: '${d.date} · ${p.pool}${p.stat.isEmpty ? '' : ' · ${p.stat}'}',
+      action: StatusChip(label: east ? '东财榜单' : '本地近似', color: AppColors.info),
+      children: [
+        Wrap(
+          spacing: 22,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _kv('首次封板', p.firstTime.isEmpty ? '—' : p.firstTime),
+            _kv('最后封板', p.lastTime.isEmpty ? '—' : p.lastTime),
+            _kv('封单额', amountLabel(p.fundWan)),
+            _kv('成交额', amountLabel(p.amountWan)),
+            _kv('换手%',
+                p.turnoverRate == null ? '—' : p.turnoverRate!.toStringAsFixed(1)),
+            if (p.openTimes != null && p.openTimes! > 0)
+              _kv('回封', '${p.openTimes} 次', color: AppColors.warn),
+            if (p.boards != null)
+              _kv('连板', '${p.boards} 板', color: AppColors.warn),
+            if (p.days != null && p.days! > 1)
+              _kv('连续跌停', '${p.days} 天', color: AppColors.down),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Text(p.note,
+            style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+      ],
+    );
+  }
 
   // ---------------- 次日涨停概率（重点） ----------------
   Widget _oddsCard(StockDetail d) {

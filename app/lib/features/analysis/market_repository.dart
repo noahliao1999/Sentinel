@@ -80,6 +80,7 @@ class StockDetail {
     this.bars = const [],
     this.odds,
     this.factors,
+    this.poolDetail,
     required this.stats,
   });
 
@@ -93,6 +94,7 @@ class StockDetail {
   final List<StockBar> bars;
   final NextLimitOdds? odds;
   final StockFactors? factors;
+  final PoolDetail? poolDetail;
   final Map<String, dynamic> stats;
 
   factory StockDetail.fromJson(Map<String, dynamic> json) => StockDetail(
@@ -115,6 +117,9 @@ class StockDetail {
         factors: json['factors'] == null
             ? null
             : StockFactors.fromJson(Map<String, dynamic>.from(json['factors'] as Map)),
+        poolDetail: json['pool_detail'] == null
+            ? null
+            : PoolDetail.fromJson(Map<String, dynamic>.from(json['pool_detail'] as Map)),
         stats: json['stats'] is Map
             ? Map<String, dynamic>.from(json['stats'] as Map)
             : <String, dynamic>{},
@@ -151,6 +156,57 @@ class StockQuote {
         oneWord: json['one_word'] == true,
         tWord: json['t_word'] == true,
         sealedUp: json['sealed_up'] == true,
+      );
+}
+
+/// 个股在目标日打板四池榜单中的细节字段（列表页已移除，统一在详情页展示）。
+/// 来自东财盘后榜单；历史日期为本地日线近似，部分字段为空。
+class PoolDetail {
+  PoolDetail({
+    required this.available,
+    required this.pool,
+    required this.note,
+    this.firstTime = '',
+    this.lastTime = '',
+    this.fundWan,
+    this.amountWan,
+    this.stat = '',
+    this.turnoverRate,
+    this.openTimes,
+    this.boards,
+    this.days,
+    this.source = '',
+  });
+
+  final bool available;
+  final String pool;
+  final String note;
+  final String firstTime;
+  final String lastTime;
+  final double? fundWan;
+  final double? amountWan;
+  final String stat;
+  final double? turnoverRate;
+  final int? openTimes;
+  final int? boards;
+  final int? days;
+  final String source;
+
+  factory PoolDetail.fromJson(Map<String, dynamic> json) => PoolDetail(
+        available: json['available'] == true,
+        pool: json['pool']?.toString() ?? '',
+        note: json['note']?.toString() ?? '',
+        firstTime: json['first_time']?.toString() ?? '',
+        lastTime: json['last_time']?.toString() ?? '',
+        fundWan: json['fund_wan'] == null ? null : asDouble(json['fund_wan']),
+        amountWan: json['amount_wan'] == null ? null : asDouble(json['amount_wan']),
+        stat: json['stat']?.toString() ?? '',
+        turnoverRate:
+            json['turnover_rate'] == null ? null : asDouble(json['turnover_rate']),
+        openTimes: json['open_times'] == null ? null : asInt(json['open_times']),
+        boards: json['boards'] == null ? null : asInt(json['boards']),
+        days: json['days'] == null ? null : asInt(json['days']),
+        source: json['source']?.toString() ?? '',
       );
 }
 
