@@ -17,36 +17,60 @@ class _FakeRepo extends MarketRepository {
 
   @override
   Future<ReturnDistribution> returnDistribution(String code, String day,
-      {String dimension = 'all', int lookback = 420}) async {
-    return ReturnDistribution.fromJson(distJson(dimension));
+      {List<String> dimensions = const [], int lookback = 420}) async {
+    return ReturnDistribution.fromJson(distJson(dimensions));
   }
 }
 
-Map<String, dynamic> distJson(String dim) => {
-      'available': true,
-      'code': '002045.SZ',
-      'date': '2026-12-18',
-      'dimension': dim,
-      'dimension_label': {'all': '全样本基准', 'fund': '资金面',
-        'tech': '技术面', 'emotion': '情绪面'}[dim],
-      'feature': {
-        'label': dim == 'emotion' ? '3板+' : (dim == 'all' ? '全部' : '同档'),
-        'value': dim == 'emotion' ? '连板 3 板' : '测试特征',
-      },
-      'samples': dim == 'emotion' ? 2891 : 2588857,
-      'total_samples': 2588857,
-      'shrunk': false,
+Map<String, dynamic> distJson(List<String> dims) {
+  final names = {'fund': '资金面', 'tech': '技术面', 'emotion': '情绪面'};
+  final isEmotion = dims.contains('emotion');
+  return {
+    'available': true,
+    'code': '002045.SZ',
+    'date': '2026-12-18',
+    'dimensions': dims,
+    'dimension_label': dims.isEmpty
+        ? '全样本基准'
+        : dims.map((d) => names[d] ?? d).join(' + '),
+    'feature': {
+      'label': isEmotion ? '3板+' : (dims.isEmpty ? '全部' : '同档'),
+      'value': isEmotion ? '连板 3 板' : '测试特征',
+    },
+    'features': dims
+        .map((d) => {'dim': d, 'name': names[d] ?? d,
+              'label': isEmotion ? '3板+' : '同档', 'value': '测试特征'})
+        .toList(),
+    'samples': isEmotion ? 2891 : (dims.length > 1 ? 15888 : 2588857),
+    'total_samples': 2588857,
+    'shrunk': false,
+    'relaxed': 0,
+    'up': {
+      'prob_pct': isEmotion ? 67.2 : 50.2,
+      'base_pct': 50.2,
       'buckets': [
-        {'label': '下跌', 'prob_pct': 32.8, 'base_pct': 49.7, 'samples': 1},
         {'label': '0-3%', 'prob_pct': 8.6, 'base_pct': 38.5, 'samples': 1},
         {'label': '3-5%', 'prob_pct': 5.1, 'base_pct': 6.3, 'samples': 1},
         {'label': '5-7%', 'prob_pct': 3.9, 'base_pct': 2.5, 'samples': 1},
         {'label': '7-9%', 'prob_pct': 2.0, 'base_pct': 0.9, 'samples': 1},
         {'label': '9%+未封', 'prob_pct': 0.9, 'base_pct': 0.7, 'samples': 1},
-        {'label': '封板', 'prob_pct': 46.7, 'base_pct': 1.3, 'samples': 1},
+        {'label': '封板', 'prob_pct': isEmotion ? 46.7 : 1.3, 'base_pct': 1.3, 'samples': 1},
       ],
-      'note': '测试分布说明',
-    };
+    },
+    'down': {
+      'prob_pct': isEmotion ? 32.9 : 49.7,
+      'base_pct': 49.7,
+      'buckets': [
+        {'label': '0~-3%', 'prob_pct': 20.1, 'base_pct': 30.0, 'samples': 1},
+        {'label': '3~5%', 'prob_pct': 8.0, 'base_pct': 12.0, 'samples': 1},
+        {'label': '5~7%', 'prob_pct': 3.0, 'base_pct': 4.5, 'samples': 1},
+        {'label': '7~9%', 'prob_pct': 1.2, 'base_pct': 1.8, 'samples': 1},
+        {'label': '9%+跌停', 'prob_pct': 0.5, 'base_pct': 1.4, 'samples': 1},
+      ],
+    },
+    'note': '测试分布说明',
+  };
+}
 
 final detailJson = {
   'code': '002045.SZ',
@@ -169,14 +193,14 @@ final detailJson = {
   },
 };
 
-Widget _app() => MaterialApp(
+Widget _app({MarketRepository? repository}) => MaterialApp(
       theme: AppTheme.dark,
       home: StockDetailPage(
         code: '002045.SZ',
         day: '2026-12-18',
         baseUrl: 'http://127.0.0.1:1',
         name: '国光电器',
-        repository: _FakeRepo(),
+        repository: repository ?? _FakeRepo(),
       ),
     );
 
@@ -218,29 +242,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('详情页：次日涨幅分布默认全样本，切换情绪面重新分析', (tester) async {
+  testWidgets('详情页：涨幅分布涨跌分区，默认全样本，切换情绪面重新分析', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1080, 1800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
 
-    // 分布卡存在，默认全样本
+    // 分布卡存在，默认全样本；上涨/下跌左右分区
     expect(find.text('次日涨幅分布'), findsOneWidget);
-    expect(find.text('全样本'), findsOneWidget);
-    expect(find.text('资金面'), findsWidgets);
-    expect(find.text('技术面'), findsWidgets);
-    expect(find.text('情绪面'), findsWidgets);
-    expect(find.text('封板'), findsWidgets);
-    expect(find.text('46.7%'), findsWidgets);
+    expect(find.widgetWithText(FilterChip, '全样本'), findsOneWidget);
+    expect(find.text('上涨'), findsOneWidget);
+    expect(find.text('下跌'), findsOneWidget);
+    expect(find.text('封板'), findsOneWidget);
+    expect(find.text('9%+跌停'), findsOneWidget);
     expect(find.textContaining('全样本基准'), findsWidgets);
 
     // 切换到情绪面 chip：同档 2891 例，重新拉数据
-    await tester.tap(find.widgetWithText(ChoiceChip, '情绪面'));
+    await tester.tap(find.widgetWithText(FilterChip, '情绪面'));
     await tester.pumpAndSettle();
     expect(find.textContaining('同档 2891 例'), findsOneWidget);
-    expect(find.textContaining('3板+'), findsWidgets);
+    expect(find.text('46.7%'), findsWidgets);
+    expect(find.textContaining('情绪面'), findsWidgets);
 
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('详情页：涨幅分布可多选资金面+技术面组合重新分析', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 1800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app(repository: _FakeRepo()));
+    await tester.pumpAndSettle();
+
+    // 依次选中资金面、技术面，两个 chip 同时处于选中态
+    await tester.tap(find.widgetWithText(FilterChip, '资金面'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, '技术面'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('资金面 + 技术面'), findsWidgets);
+    expect(find.textContaining('同档 15888 例'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -734,7 +734,8 @@ class _FactorsCardState extends State<_FactorsCard> {
   }
 }
 
-/// 次日涨幅分布卡：切换资金/技术/情绪维度，用同档历史样本重算各区间可能性。
+/// 次日涨幅分布卡：可多选资金/技术/情绪维度组合，按同档样本重算；
+/// 上涨/下跌左右分区，各含阶段档位概率。
 class _DistributionCard extends StatefulWidget {
   const _DistributionCard({
     required this.code,
@@ -754,14 +755,13 @@ class _DistributionCard extends StatefulWidget {
 
 class _DistributionCardState extends State<_DistributionCard> {
   static const _dims = [
-    ('all', '全样本'),
     ('fund', '资金面'),
     ('tech', '技术面'),
     ('emotion', '情绪面'),
   ];
 
   late final MarketRepository _repo;
-  String _dimension = 'all';
+  final Set<String> _selected = {};
   ReturnDistribution? _data;
   String? _error;
   bool _loading = true;
@@ -771,16 +771,20 @@ class _DistributionCardState extends State<_DistributionCard> {
     super.initState();
     _repo = widget.repository ??
         MarketRepository(ApiClient(baseUrl: widget.baseUrl));
-    _load(_dimension);
+    _load();
   }
 
-  Future<void> _load(String dim) async {
+  Future<void> _load() async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final r = await _repo.returnDistribution(widget.code, widget.day, dimension: dim);
+      final r = await _repo.returnDistribution(
+        widget.code,
+        widget.day,
+        dimensions: _selected.toList(),
+      );
       if (!mounted) return;
       setState(() {
         _data = r;
@@ -796,50 +800,66 @@ class _DistributionCardState extends State<_DistributionCard> {
     }
   }
 
-  void _switch(String dim) {
-    if (dim == _dimension) return;
-    setState(() => _dimension = dim);
-    _load(dim);
-  }
-
-  Color _bucketColor(String label) {
-    if (label == '封板') return AppColors.up;
-    if (label == '下跌') return AppColors.down;
-    if (label == '9%+未封' || label == '7-9%') return AppColors.warn;
-    return AppColors.info;
+  void _toggle(String dim) {
+    if (_loading) return;
+    setState(() {
+      if (dim == 'all') {
+        _selected.clear();
+      } else if (_selected.contains(dim)) {
+        _selected.remove(dim);
+      } else {
+        _selected.add(dim);
+      }
+    });
+    _load();
   }
 
   @override
   Widget build(BuildContext context) {
+    final data = _data;
     return SectionCard(
       title: '次日涨幅分布',
-      subtitle: '${widget.day} 收盘后 · 历史经验频率，非预测',
-      action: _data != null && _data!.available
+      subtitle: '${widget.day} 收盘后 · 可多选维度组合 · 历史经验频率非预测',
+      action: data != null && data.available
           ? StatusChip(
-              label: '同档 ${_data!.samples} 例',
-              color: _data!.shrunk ? AppColors.warn : AppColors.info,
+              label: '同档 ${data.samples} 例',
+              color: data.shrunk ? AppColors.warn : AppColors.info,
             )
           : null,
       children: [
-        // 维度切换
         Wrap(
           spacing: 8,
-          children: _dims.map((d) {
-            final selected = d.$1 == _dimension;
-            return ChoiceChip(
-              label: Text(d.$2),
-              selected: selected,
+          children: [
+            FilterChip(
+              label: const Text('全样本'),
+              selected: _selected.isEmpty,
               showCheckmark: false,
               visualDensity: VisualDensity.compact,
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              onSelected: _loading ? null : (_) => _switch(d.$1),
+              onSelected: _loading ? null : (_) => _toggle('all'),
               labelStyle: TextStyle(
                 fontSize: 12,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? AppColors.ink : AppColors.muted,
+                fontWeight: _selected.isEmpty ? FontWeight.w700 : FontWeight.w500,
+                color: _selected.isEmpty ? AppColors.ink : AppColors.muted,
               ),
-            );
-          }).toList(),
+            ),
+            ..._dims.map((d) {
+              final selected = _selected.contains(d.$1);
+              return FilterChip(
+                label: Text(d.$2),
+                selected: selected,
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                onSelected: _loading ? null : (_) => _toggle(d.$1),
+                labelStyle: TextStyle(
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? AppColors.ink : AppColors.muted,
+                ),
+              );
+            }),
+          ],
         ),
         const SizedBox(height: 12),
         if (_loading)
@@ -849,8 +869,7 @@ class _DistributionCardState extends State<_DistributionCard> {
           )
         else if (_error != null)
           NoticeBanner(text: _error!, color: AppColors.muted)
-        else if (_data != null) ...[
-          // 当前视角说明
+        else if (data != null) ...[
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -863,25 +882,52 @@ class _DistributionCardState extends State<_DistributionCard> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '${_data!.dimensionLabel} · ${_data!.featureLabel}（${_data!.featureValue}）'
-                    ' · 全样本 ${_data!.totalSamples} 例',
+                    '${data.dimensionLabel} · ${data.featureLabel}（${data.featureValue}）'
+                    ' · 全样本 ${data.totalSamples} 例',
                     style: const TextStyle(fontSize: 11, color: AppColors.inkSoft),
                   ),
                 ),
               ],
             ),
           ),
-          if (_data!.shrunk) ...[
+          if (data.relaxed > 0 || data.shrunk) ...[
             const SizedBox(height: 8),
-            const NoticeBanner(
-                text: '该维度同档样本不足 60 例，已回退全样本基准。',
-                color: AppColors.warn),
+            NoticeBanner(
+              text: data.shrunk
+                  ? '该组合同档样本不足 60 例，已回退全样本基准。'
+                  : '组合样本不足，已放宽 ${data.relaxed} 个维度约束。',
+              color: AppColors.warn,
+            ),
           ],
           const SizedBox(height: 14),
-          // 各区间概率条：彩色=当前视角，灰色影线=全样本基准
-          ..._data!.buckets.map((b) => _bucketRow(b)),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _sideCard(
+                    title: '上涨',
+                    prob: data.up?.probPct ?? 0,
+                    base: data.up?.basePct ?? 0,
+                    buckets: data.up?.buckets ?? [],
+                    isUp: true,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _sideCard(
+                    title: '下跌',
+                    prob: data.down?.probPct ?? 0,
+                    base: data.down?.basePct ?? 0,
+                    buckets: data.down?.buckets ?? [],
+                    isUp: false,
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 12),
-          Text(_data!.note,
+          Text(data.note,
               style: const TextStyle(
                   fontSize: 11, color: AppColors.muted, height: 1.5)),
         ],
@@ -889,34 +935,79 @@ class _DistributionCardState extends State<_DistributionCard> {
     );
   }
 
-  Widget _bucketRow(ReturnBucket b) {
-    final color = _bucketColor(b.label);
+  Widget _sideCard({
+    required String title,
+    required double prob,
+    required double base,
+    required List<ReturnBucket> buckets,
+    required bool isUp,
+  }) {
+    final color = isUp ? AppColors.up : AppColors.down;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(title,
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w700, color: color)),
+              const Spacer(),
+              Text('${prob.toStringAsFixed(1)}%',
+                  style: AppTheme.number.copyWith(
+                      fontSize: 22, fontWeight: FontWeight.w800, color: color)),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text('全样本基准 ${base.toStringAsFixed(1)}%',
+              style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+          const SizedBox(height: 12),
+          ...buckets.map((b) => _bucketRow(b, isUp)),
+        ],
+      ),
+    );
+  }
+
+  Widget _bucketRow(ReturnBucket b, bool isUp) {
+    final strong = b.label == '封板' ||
+        b.label == '9%+未封' ||
+        b.label == '9%+跌停' ||
+        b.label == '7-9%' ||
+        b.label == '7~9%';
+    final color = strong ? AppColors.warn : (isUp ? AppColors.up : AppColors.down);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 9),
       child: Row(
         children: [
           SizedBox(
-            width: 56,
+            width: 46,
             child: Text(b.label,
-                style: TextStyle(fontSize: 11, color: color)),
+                style: TextStyle(fontSize: 10, color: color)),
           ),
           Expanded(
             child: SizedBox(
-              height: 14,
+              height: 12,
               child: Stack(
                 children: [
                   Container(
                     decoration: BoxDecoration(
-                      color: AppColors.surfaceAlt,
+                      color: AppColors.surface,
                       borderRadius: BorderRadius.circular(3),
                     ),
                   ),
-                  // 基准影线（细线）
                   Positioned(
                     left: b.basePct.clamp(0, 100),
                     child: SizedBox(
                       width: 1,
-                      height: 14,
+                      height: 12,
                       child: ColoredBox(color: AppColors.lineStrong),
                     ),
                   ),
@@ -933,19 +1024,13 @@ class _DistributionCardState extends State<_DistributionCard> {
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 6),
           SizedBox(
-            width: 42,
+            width: 38,
             child: Text('${b.probPct.toStringAsFixed(1)}%',
                 textAlign: TextAlign.right,
                 style: AppTheme.number.copyWith(
-                    fontSize: 12, fontWeight: FontWeight.w700, color: color)),
-          ),
-          SizedBox(
-            width: 46,
-            child: Text('基 ${b.basePct.toStringAsFixed(1)}%',
-                textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+                    fontSize: 11, fontWeight: FontWeight.w700, color: color)),
           ),
         ],
       ),

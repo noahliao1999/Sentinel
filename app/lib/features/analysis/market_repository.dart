@@ -65,33 +65,42 @@ class MarketRepository {
     return StockDetail.fromJson(_asMap(data));
   }
 
-  /// 次日涨幅分布：可按资金/技术/情绪维度同档重算。
+  /// 次日涨幅分布：可按资金/技术/情绪维度单选或多选组合同档重算。
+  /// dimensions 为空表示全样本。
   Future<ReturnDistribution> returnDistribution(String code, String day,
-      {String dimension = 'all', int lookback = 420}) async {
+      {List<String> dimensions = const [], int lookback = 420}) async {
+    final dims = dimensions.where((d) => d.isNotEmpty).toList();
     final data = await _api.get('/api/v1/analysis/stock/return-distribution', query: {
       'code': code,
       'day': day,
-      'dimension': dimension,
+      if (dims.isEmpty)
+        'dimension': 'all'
+      else
+        'dimensions': dims.join(','),
       'lookback': '$lookback',
     });
     return ReturnDistribution.fromJson(_asMap(data));
   }
 }
 
-/// 次日涨幅分布（下跌/各涨幅档/封板），可按维度同档重算。
+/// 次日涨幅分布（上涨/下跌分区，各含阶段档位），可按维度单选或多选组合重算。
 class ReturnDistribution {
   ReturnDistribution({
     required this.available,
     required this.code,
     required this.date,
-    required this.dimension,
+    required this.dimensions,
     required this.dimensionLabel,
     required this.featureLabel,
     required this.featureValue,
+    required this.features,
     required this.samples,
     required this.totalSamples,
     required this.shrunk,
+    required this.relaxed,
     required this.buckets,
+    required this.up,
+    required this.down,
     required this.note,
     this.ciLowPct,
     this.ciHighPct,
@@ -100,14 +109,18 @@ class ReturnDistribution {
   final bool available;
   final String code;
   final String date;
-  final String dimension;
+  final List<String> dimensions;
   final String dimensionLabel;
   final String featureLabel;
   final String featureValue;
+  final List<ReturnFeature> features;
   final int samples;
   final int totalSamples;
   final bool shrunk;
+  final int relaxed;
   final List<ReturnBucket> buckets;
+  final ReturnSide? up;
+  final ReturnSide? down;
   final String note;
   final double? ciLowPct;
   final double? ciHighPct;
@@ -116,26 +129,87 @@ class ReturnDistribution {
     final feat = json['feature'] is Map
         ? Map<String, dynamic>.from(json['feature'] as Map)
         : <String, dynamic>{};
+    ReturnSide? side(String key) {
+      final v = json[key];
+      if (v is! Map) return null;
+      final m = Map<String, dynamic>.from(v);
+      return ReturnSide.fromJson(m);
+    }
+
     return ReturnDistribution(
       available: json['available'] == true,
       code: json['code']?.toString() ?? '',
       date: json['date']?.toString() ?? '',
-      dimension: json['dimension']?.toString() ?? 'all',
+      dimensions: ((json['dimensions'] as List?) ?? [])
+          .map((e) => e.toString())
+          .where((e) => e.isNotEmpty)
+          .toList(),
       dimensionLabel: json['dimension_label']?.toString() ?? '',
       featureLabel: feat['label']?.toString() ?? '',
       featureValue: feat['value']?.toString() ?? '',
+      features: ((json['features'] as List?) ?? [])
+          .whereType<Map>()
+          .map((e) => ReturnFeature.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
       samples: asInt(json['samples']),
       totalSamples: asInt(json['total_samples']),
       shrunk: json['shrunk'] == true,
+      relaxed: asInt(json['relaxed']),
       buckets: ((json['buckets'] as List?) ?? [])
           .whereType<Map>()
           .map((e) => ReturnBucket.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
+      up: side('up'),
+      down: side('down'),
       note: json['note']?.toString() ?? '',
       ciLowPct: json['ci_low_pct'] == null ? null : asDouble(json['ci_low_pct']),
       ciHighPct: json['ci_high_pct'] == null ? null : asDouble(json['ci_high_pct']),
     );
   }
+}
+
+/// 上涨或下跌一侧：总概率 + 基准 + 各阶段档位。
+class ReturnSide {
+  ReturnSide({
+    required this.probPct,
+    required this.basePct,
+    required this.buckets,
+  });
+
+  final double probPct;
+  final double basePct;
+  final List<ReturnBucket> buckets;
+
+  factory ReturnSide.fromJson(Map<String, dynamic> json) => ReturnSide(
+        probPct: asDouble(json['prob_pct']),
+        basePct: asDouble(json['base_pct']),
+        buckets: ((json['buckets'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => ReturnBucket.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+}
+
+/// 维度组合中的一个维度：名称/标签/该股特征值。
+class ReturnFeature {
+  ReturnFeature({
+    required this.dim,
+    required this.name,
+    required this.label,
+    required this.value,
+  });
+
+  final String dim;
+  final String name;
+  final String label;
+  final String value;
+
+  factory ReturnFeature.fromJson(Map<String, dynamic> json) => ReturnFeature(
+        dim: json['dim']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        label: json['label']?.toString() ?? '',
+        value: json['value']?.toString() ?? '',
+      );
 }
 
 class ReturnBucket {
