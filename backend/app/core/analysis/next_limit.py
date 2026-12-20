@@ -350,7 +350,48 @@ def detail(code: str, day: date, lookback_days: int = 420, bars: int = 30) -> di
         "bars": _history_bars(df, ts, bars),
         "odds": _odds(df, ts, target_iso),
         "factors": _three_factors(ts, target_iso, lookback_days),
+        "pool_detail": _pool_detail(ts, day),
     }
+
+
+def _pool_detail(ts: str, target: date) -> dict:
+    """该股在目标日打板四池榜单中的细节字段（东财榜单，本地无对应日线字段）。
+
+    列表页为了紧凑移除了封板时间/封单额/成交额/涨停统计等列，统一放到详情页。
+    复用 limit_pools 的缓存，失败时降级为空，不影响详情主体。
+    """
+    empty = {"available": False, "pool": "", "note": "该日无对应榜单记录"}
+    try:
+        from .limit_pools import pools
+        snap = pools(target)
+    except Exception:
+        return {**empty, "note": "榜单数据暂不可用"}
+    code6 = ts.split(".")[0]
+    labels = {
+        "limit_up": "涨停板", "broken_up": "涨停炸板",
+        "limit_down": "跌停板", "broken_down": "跌停炸板",
+    }
+    for key, label in labels.items():
+        for item in snap.get(key) or []:
+            if str(item.get("ts_code") or "").split(".")[0] != code6:
+                continue
+            return {
+                "available": True,
+                "pool": label,
+                "first_time": item.get("first_time") or "",
+                "last_time": item.get("last_time") or "",
+                "fund_wan": item.get("fund_wan"),
+                "amount_wan": item.get("amount_wan"),
+                "stat": item.get("stat") or "",
+                "turnover_rate": item.get("turnover_rate"),
+                "open_times": item.get("open_times"),
+                "boards": item.get("boards"),
+                "days": item.get("days"),
+                "source": snap.get("source", ""),
+                "note": ("来自东方财富盘后榜单" if snap.get("from_eastmoney")
+                         else "本地日线近似：无封板时间与封单额"),
+            }
+    return empty
 
 
 def _three_factors(ts: str, target_iso: str, lookback_days: int) -> dict:

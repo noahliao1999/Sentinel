@@ -102,7 +102,8 @@ def test_detail_accepts_bare_code_and_stats():
     df = pd.DataFrame(rows)
     with patch.object(nl, "_table", return_value=df), \
          patch.object(nl.market, "_name_map", return_value={"000001.SZ": "测试A"}), \
-         patch.object(nl.market, "_load_industry", return_value={"000001.SZ": "银行"}):
+         patch.object(nl.market, "_load_industry", return_value={"000001.SZ": "银行"}), \
+         patch.object(nl, "_pool_detail", return_value={"available": False}):
         out = nl.detail("000001", days[-1])
     assert out["available"]
     assert out["code"] == "000001.SZ"
@@ -111,6 +112,33 @@ def test_detail_accepts_bare_code_and_stats():
     assert len(out["bars"]) == 30
     assert out["stats"]["pct_5d"] is not None
     assert out["odds"]["available"] is False  # 无历史封板样本
+
+
+def test_pool_detail_maps_board_item_and_degrades():
+    """榜单细节并入详情：命中池子返回封板时间/封单额/统计；未命中降级。"""
+    snap = {
+        "source": "eastmoney", "from_eastmoney": True,
+        "limit_up": [{
+            "ts_code": "002045.SZ", "first_time": "09:25:00", "last_time": "09:25:00",
+            "fund_wan": 3499.3, "amount_wan": 91656.4, "stat": "9天5板",
+            "turnover_rate": 12.1, "open_times": 0, "boards": 3, "days": None,
+        }],
+        "broken_up": [], "limit_down": [], "broken_down": [],
+    }
+    with patch("backend.app.core.analysis.limit_pools.pools", return_value=snap):
+        out = nl._pool_detail("002045.SZ", date(2026, 12, 18))
+    assert out["available"] and out["pool"] == "涨停板"
+    assert out["first_time"] == "09:25:00"
+    assert out["fund_wan"] == 3499.3 and out["stat"] == "9天5板"
+    assert out["note"] == "来自东方财富盘后榜单"
+
+    with patch("backend.app.core.analysis.limit_pools.pools", return_value=snap):
+        miss = nl._pool_detail("600000.SH", date(2026, 12, 18))
+    assert miss["available"] is False
+
+    with patch("backend.app.core.analysis.limit_pools.pools", side_effect=RuntimeError("down")):
+        fail = nl._pool_detail("002045.SZ", date(2026, 12, 18))
+    assert fail["available"] is False
 
 
 def test_detail_api_validation():
