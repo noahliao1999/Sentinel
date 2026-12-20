@@ -45,22 +45,27 @@ def stock_detail(code: str, day: date | None = None,
 
 @router.get("/return-distribution")
 def return_distribution(code: str, day: date | None = None,
-                        dimension: str = "all", lookback: int = 420):
-    """个股次日涨幅分布（下跌/各涨幅档/封板），可按资金/技术/情绪维度同档重算。
+                        dimension: str = "all", dimensions: str | None = None,
+                        lookback: int = 420):
+    """个股次日涨幅分布（上涨/下跌分区，各含阶段档位），可按维度单选或多选组合重算。
 
-    dimension: all(全样本基准) / fund(资金面) / tech(技术面) / emotion(情绪面)。
+    dimensions: 逗号分隔的资金/技术/情绪组合，如 fund,tech；为空时用 dimension。
+    dimension: 兼容旧单值 all / fund / tech / emotion。
     """
     code = (code or "").strip()
     if not code:
         raise HTTPException(status_code=400, detail="code 不能为空")
-    if dimension not in ("all", "fund", "tech", "emotion"):
-        raise HTTPException(status_code=400, detail="dimension 需为 all/fund/tech/emotion")
+    raw = dimensions if dimensions is not None else dimension
+    parts = [x.strip() for x in str(raw).split(",") if x.strip()]
+    if any(p not in ("all", "fund", "tech", "emotion") for p in parts):
+        raise HTTPException(status_code=400, detail="维度需为 fund/tech/emotion 的组合")
+    dims = [] if "all" in parts or not parts else parts
     if lookback < 60 or lookback > 1000:
         raise HTTPException(status_code=400, detail="lookback 需在 60~1000 之间")
     target = day or _latest_data_day()
     if target is None:
         raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
     try:
-        return dist_module.distribution(code, target, dimension, lookback_days=lookback)
+        return dist_module.distribution(code, target, dims, lookback_days=lookback)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"计算涨幅分布失败：{exc}")

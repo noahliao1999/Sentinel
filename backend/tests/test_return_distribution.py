@@ -1,8 +1,7 @@
-"""次日涨幅分布测试：区间口径、维度同档、小样本回退、接口校验。"""
+"""次日涨幅分布测试：涨跌分区、维度组合、小样本回退、接口校验。"""
 from datetime import date, timedelta
 from unittest.mock import patch
 
-import numpy as np
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
@@ -31,52 +30,59 @@ def _fake_frame(n_per_stock: int = 200) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_buckets_partition_and_sum_to_hundred():
+def test_buckets_partition_and_up_down_sum():
     d = _fake_frame()
     buckets = rd._bucket_array(d)
     assert set(buckets) <= set(rd.BUCKETS) | {""}
     with patch.object(rd, "_sample_frame", return_value=d):
-        out = rd.distribution("000001", date(2026, 7, 1), "all")
+        out = rd.distribution("000001", date(2026, 7, 1), [])
     assert out["available"]
-    total = sum(b["prob_pct"] for b in out["buckets"])
-    assert abs(total - 100.0) < 0.3  # 四舍五入误差
-    assert out["buckets"][-1]["label"] == "封板"
+    up, down = out["up"], out["down"]
+    assert abs(up["prob_pct"] + down["prob_pct"] - 100.0) < 0.3  # 四舍五入误差
+    assert abs(sum(b["prob_pct"] for b in up["buckets"]) - up["prob_pct"]) < 0.2
+    assert abs(sum(b["prob_pct"] for b in down["buckets"]) - down["prob_pct"]) < 0.2
+    assert up["buckets"][-1]["label"] == "封板"
+    assert down["buckets"][-1]["label"] == "9%+跌停"
 
 
-def test_dimension_features_and_shrink_fallback():
+def test_dimension_combos_and_relax_fallback():
     d = _fake_frame()
-    # 情绪面同档样本充足（boards 分布均匀），应返回 specific feature
     with patch.object(rd, "_sample_frame", return_value=d):
-        emo = rd.distribution("000001", date(2026, 7, 1), "emotion")
-    assert emo["available"] and emo["dimension"] == "emotion"
-    assert emo["samples"] > 0 and emo["feature"]["label"] in ("首板", "2板", "3板+")
+        single = rd.distribution("000001", date(2026, 7, 1), ["emotion"])
+        combo = rd.distribution("000001", date(2026, 7, 1), ["emotion", "fund"])
+        all_dims = rd.distribution("000001", date(2026, 7, 1), ["emotion", "fund", "tech"])
+    # 组合是 AND 筛选：样本单调不增
+    assert all_dims["samples"] <= combo["samples"] <= single["samples"]
+    assert combo["dimension_label"] == "情绪面 + 资金面"
+    assert len(combo["features"]) == 2
+    assert len(all_dims["features"]) == 3
 
-    # 极小样本：目标日行 + 少量历史（同档不足 60），回退全样本并标记
+    # 极小样本：目标日行 + 少量历史（组合不足 60），逐级放宽后回退全样本
     target_row = d[d["trade_date"] == "2026-07-01"]
     assert not target_row.empty
     tiny = pd.concat([d.head(30), target_row], ignore_index=True)
     with patch.object(rd, "_sample_frame", return_value=tiny):
-        small = rd.distribution("000001", date(2026, 7, 1), "emotion", lookback_days=100)
-    assert small["available"]
-    assert small["shrunk"] is True
+        small = rd.distribution("000001", date(2026, 7, 1), ["emotion", "fund"], lookback_days=100)
+    assert small["available"] and small["shrunk"] is True
     assert "回退" in small["note"]
 
 
-def test_distribution_api_validation_and_success():
+def test_api_validation_and_dimensions_param():
     r = client.get("/api/v1/analysis/stock/return-distribution")
     assert r.status_code == 422
     r = client.get("/api/v1/analysis/stock/return-distribution",
-                   params={"code": "000001", "dimension": "bad"})
+                   params={"code": "000001", "dimensions": "bad"})
     assert r.status_code == 400
     fake = {
         "available": True, "code": "000001.SZ", "date": "2026-12-18",
-        "dimension": "fund", "buckets": [], "note": "ok",
+        "dimensions": ["fund", "tech"], "buckets": [], "note": "ok",
     }
     with patch.object(detail_api, "_latest_data_day", return_value=date(2026, 12, 18)), \
-         patch.object(detail_api.dist_module, "distribution", return_value=fake):
+         patch.object(detail_api.dist_module, "distribution", return_value=fake) as mock:
         r = client.get("/api/v1/analysis/stock/return-distribution",
-                       params={"code": "000001", "dimension": "fund"})
-    assert r.status_code == 200 and r.json()["dimension"] == "fund"
+                       params={"code": "000001", "dimensions": "fund,tech"})
+    assert r.status_code == 200 and r.json()["dimensions"] == ["fund", "tech"]
+    assert mock.call_args.args[2] == ["fund", "tech"]
 
 
 def test_bucket_helpers_boundaries():

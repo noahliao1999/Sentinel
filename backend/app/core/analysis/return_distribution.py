@@ -1,13 +1,13 @@
-"""个股次日涨幅分布：下跌 / 0-3% / 3-5% / 5-7% / 7-9% / 9%+未封 / 封板。
+"""个股次日涨幅分布：上涨 / 下跌分开，各含阶段档位与封板。
 
-用途：详情页从「资金面 / 技术面 / 情绪面」三个视角重新分析同一只票。
-- 选择某个维度后，用与该股在该维度「同档」的历史样本统计次日涨幅分布，
-  并与全样本基准对比；这样能直观看出该维度的区分度（例如 3板+ 同档封板率 46.7%，
-  而放量同档只有 2.4%）。
+用途：详情页从「资金面 / 技术面 / 情绪面」多维度组合视角重新分析同一只票。
+- 可单选或多选维度组合：组合时按 AND 同时满足该股在各维度的同档条件筛选历史样本，
+  并与全样本基准对比；组合样本不足时逐级放宽，避免小样本失真。
+- 上涨侧：0-3% / 3-5% / 5-7% / 7-9% / 9%+未封 / 封板；
+  下跌侧：0~-3% / 3~5% / 5~7% / 7~9% / 9%+跌停（按跌幅绝对值分档）。
+- 全部分布求和为 100%，上涨/下跌各自给出总概率。
 - 全部基于目标日之前的历史样本；次日涨幅来自样本行的下一天（<= 目标日），
   目标日自身结局不进入样本，严格防未来函数。
-- 涨跌停口径复用 next_limit._table 的统一判定（sealed_up），封板单列一档，
-  与其它涨幅区间互斥。
 - 这是历史经验频率，不是预测，不构成投资建议。
 """
 
@@ -21,10 +21,12 @@ import pandas as pd
 
 from . import next_limit
 
-BUCKETS = ["下跌", "0-3%", "3-5%", "5-7%", "7-9%", "9%+未封", "封板"]
-DIMENSIONS = ("all", "fund", "tech", "emotion")
+UP_BUCKETS = ["0-3%", "3-5%", "5-7%", "7-9%", "9%+未封", "封板"]
+DOWN_BUCKETS = ["0~-3%", "3~5%", "5~7%", "7~9%", "9%+跌停"]
+BUCKETS = UP_BUCKETS + DOWN_BUCKETS  # 兼容旧平铺字段
+DIMENSIONS = ("fund", "tech", "emotion")
 DIM_LABELS = {
-    "all": "全样本基准", "fund": "资金面", "tech": "技术面", "emotion": "情绪面",
+    "fund": "资金面", "tech": "技术面", "emotion": "情绪面",
 }
 SAMPLE_WARN = 60
 
@@ -61,18 +63,27 @@ def _sample_frame(target_iso: str, lookback_days: int) -> pd.DataFrame:
 
 
 def _bucket_array(d: pd.DataFrame) -> np.ndarray:
+    """互斥穷尽的档位数组：上涨 6 档 + 下跌 5 档，NaN 为空串。"""
     pct = pd.to_numeric(d["next_pct"], errors="coerce").to_numpy(dtype=float)
     sealed = d["next_sealed"].fillna(False).astype(bool).to_numpy()
     out = np.full(len(d), "", dtype=object)
+    up = ~np.isnan(pct) & (pct >= 0)
+    down = ~np.isnan(pct) & (pct < 0) & ~sealed
+    # 封板单列一档并优先判定（真实数据封板涨幅必为正；合并不自洽数据也从封板计）
+    up_no_seal = up & ~sealed
     out[sealed] = "封板"
-    rest = ~sealed
-    out[rest & (pct < 0)] = "下跌"
-    out[rest & (pct >= 0) & (pct < 3)] = "0-3%"
-    out[rest & (pct >= 3) & (pct < 5)] = "3-5%"
-    out[rest & (pct >= 5) & (pct < 7)] = "5-7%"
-    out[rest & (pct >= 7) & (pct < 9)] = "7-9%"
-    out[rest & (pct >= 9)] = "9%+未封"
-    out[np.isnan(pct) & rest] = ""
+    out[up_no_seal & (pct < 3)] = "0-3%"
+    out[up_no_seal & (pct >= 3) & (pct < 5)] = "3-5%"
+    out[up_no_seal & (pct >= 5) & (pct < 7)] = "5-7%"
+    out[up_no_seal & (pct >= 7) & (pct < 9)] = "7-9%"
+    out[up_no_seal & (pct >= 9)] = "9%+未封"
+    # 下跌按跌幅绝对值分档
+    loss = np.abs(pct)
+    out[down & (loss < 3)] = "0~-3%"
+    out[down & (loss >= 3) & (loss < 5)] = "3~5%"
+    out[down & (loss >= 5) & (loss < 7)] = "5~7%"
+    out[down & (loss >= 7) & (loss < 9)] = "7~9%"
+    out[down & (loss >= 9)] = "9%+跌停"
     return out
 
 
@@ -106,9 +117,43 @@ def _wilson(hits: int, n: int) -> tuple[float, float]:
     return round(max(0.0, c - m) * 100, 1), round(min(1.0, c + m) * 100, 1)
 
 
-def distribution(code: str, day, dimension: str = "all", lookback_days: int = 420) -> dict:
-    """返回该股在指定维度视角下的次日涨幅历史分布。"""
-    dimension = dimension if dimension in DIMENSIONS else "all"
+def _dim_mask(s: pd.DataFrame, row: pd.Series, dim: str):
+    """返回 (mask, label, feature_value)。"""
+    if dim == "fund":
+        label = _fund_bucket(row.get("vol_ratio"))
+        vr = row.get("vol_ratio")
+        feat = f"量比 {float(vr):.2f}" if vr == vr else "量比缺失"
+        return s["vol_ratio"].map(_fund_bucket) == label, label, feat
+    if dim == "tech":
+        label = _tech_bucket(row.get("pct5"))
+        p5 = row.get("pct5")
+        feat = f"5日涨幅 {float(p5):+.1f}%" if p5 == p5 else "动能缺失"
+        return s["pct5"].map(_tech_bucket) == label, label, feat
+    label = _emotion_bucket(row.get("boards"))
+    return s["boards"].map(_emotion_bucket) == label, label, f"连板 {int(row.get('boards') or 0)} 板"
+
+
+def _normalize_dims(dimensions) -> list[str]:
+    if isinstance(dimensions, str):
+        raw = [x.strip() for x in dimensions.split(",")]
+    else:
+        raw = [str(x).strip() for x in (dimensions or [])]
+    return [d for d in raw if d in DIMENSIONS]
+
+
+def _bucket_rows(counts: pd.Series, labels: list[str], n: int,
+                 base_counts: pd.Series, base_total: int) -> list[dict]:
+    return [{
+        "label": b,
+        "prob_pct": round(int(counts.get(b, 0)) / n * 100, 1) if n else 0.0,
+        "base_pct": round(int(base_counts.get(b, 0)) / base_total * 100, 1) if base_total else 0.0,
+        "samples": int(counts.get(b, 0)),
+    } for b in labels]
+
+
+def distribution(code: str, day, dimensions=None, lookback_days: int = 420) -> dict:
+    """返回该股在指定维度（可多选组合）视角下的次日涨幅分布。"""
+    dims = _normalize_dims(dimensions)
     day_iso = day.isoformat()
     d = _sample_frame(day_iso, lookback_days)
     if d.empty:
@@ -121,7 +166,7 @@ def distribution(code: str, day, dimension: str = "all", lookback_days: int = 42
         return {"available": False, "note": "该股在目标日无行情"}
     row = cur.iloc[0]
 
-    # 样本：目标日之前、次日涨幅已知的封板股与全市场股票（不分池，统计全体）
+    # 样本：目标日之前、次日涨幅已知（不分池，统计全体）
     s = d[d["trade_date"] < day_iso].copy()
     s = s[s["next_pct"].notna() & s["next_sealed"].notna()]
     if s.empty:
@@ -131,66 +176,84 @@ def distribution(code: str, day, dimension: str = "all", lookback_days: int = 42
     base_total = len(s)
     base_counts = s["bucket"].value_counts()
 
-    # 维度同档筛选
-    if dimension == "fund":
-        target_label = _fund_bucket(row.get("vol_ratio"))
-        mask = s["vol_ratio"].map(_fund_bucket) == target_label
-        feat = f"量比 {float(row['vol_ratio']):.2f}" if row.get("vol_ratio") == row.get("vol_ratio") else "量比缺失"
-    elif dimension == "tech":
-        target_label = _tech_bucket(row.get("pct5"))
-        mask = s["pct5"].map(_tech_bucket) == target_label
-        feat = f"5日涨幅 {float(row['pct5']):+.1f}%" if row.get("pct5") == row.get("pct5") else "动能缺失"
-    elif dimension == "emotion":
-        target_label = _emotion_bucket(row.get("boards"))
-        mask = s["boards"].map(_emotion_bucket) == target_label
-        feat = f"连板 {int(row.get('boards') or 0)} 板"
-    else:
-        target_label = "全部"
-        mask = pd.Series(True, index=s.index)
-        feat = "不筛选，全市场历史样本"
+    # 维度组合：AND 同时满足；记录每个维度的标签与特征值
+    features = []
+    combos = []
+    for dim in dims:
+        mask, label, feat = _dim_mask(s, row, dim)
+        features.append({
+            "dim": dim, "name": DIM_LABELS[dim], "label": label, "value": feat,
+        })
+        combos.append(mask)
 
-    use = s[mask]
-    n = len(use)
-    if n < SAMPLE_WARN:
-        # 小样本：向基准收缩，避免极端概率
-        use = s
-        n = base_total
-        shrunk = True
+    if combos:
+        combined = combos[0]
+        for m in combos[1:]:
+            combined = combined & m
     else:
-        shrunk = False
+        combined = pd.Series(True, index=s.index)
+
+    use = s[combined]
+    n = len(use)
+    shrunk = False
+    relaxed = 0
+    if n < SAMPLE_WARN and len(combos) > 1:
+        # 组合样本不足：逐级减少一个维度约束（从保留最多的维度开始）
+        for keep in range(len(combos) - 1, 0, -1):
+            m = combos[0]
+            for extra in combos[1:keep]:
+                m = m & extra
+            cand = s[m]
+            if len(cand) >= SAMPLE_WARN:
+                use, n, relaxed = cand, len(cand), len(combos) - keep
+                break
+    if n < SAMPLE_WARN:
+        use, n, shrunk = s, base_total, True
+
     counts = use["bucket"].value_counts()
+    up_rows = _bucket_rows(counts, UP_BUCKETS, n, base_counts, base_total)
+    down_rows = _bucket_rows(counts, DOWN_BUCKETS, n, base_counts, base_total)
+    up_prob = round(sum(r["prob_pct"] for r in up_rows), 1)
+    down_prob = round(sum(r["prob_pct"] for r in down_rows), 1)
+    up_base = round(sum(r["base_pct"] for r in up_rows), 1)
+    down_base = round(sum(r["base_pct"] for r in down_rows), 1)
     hi, lo = _wilson(int(counts.get("封板", 0)), n)
 
-    buckets = []
-    for b in BUCKETS:
-        k = int(counts.get(b, 0))
-        buckets.append({
-            "label": b,
-            "prob_pct": round(k / n * 100, 1) if n else 0.0,
-            "base_pct": round(int(base_counts.get(b, 0)) / base_total * 100, 1),
-            "samples": k,
-        })
-
+    label = " + ".join(f["name"] for f in features) if features else "全样本基准"
+    view = " + ".join(f"{f['name']}·{f['label']}" for f in features) if features else "全样本基准"
     notes = [
         f"基于目标日之前 {base_total} 个真实历史样本，统计次日涨幅落入各区间的频率。",
-        f"视角：{DIM_LABELS[dimension]} · {target_label}（{feat}），同档样本 {len(s[mask])} 例。"
-        if dimension != "all" else "视角：全样本基准。",
+        f"视角：{view}（{'；'.join(f['value'] for f in features)}），同档样本 {len(s[combined])} 例。"
+        if features else "视角：全样本基准。",
     ]
+    if relaxed:
+        notes.append(f"组合样本不足 {SAMPLE_WARN} 例，已放宽 {relaxed} 个维度约束。")
     if shrunk:
         notes.append(f"同档样本不足 {SAMPLE_WARN} 例，已回退全市场基准，避免小样本失真。")
-    notes.append("封板单列一档，与涨幅区间互斥；历史经验频率非预测，不构成投资建议。")
+    notes.append("上涨与下跌互斥穷尽；封板单列一档；历史经验频率非预测，不构成投资建议。")
 
     return {
         "available": True,
         "code": ts,
         "date": day_iso,
-        "dimension": dimension,
-        "dimension_label": DIM_LABELS[dimension],
-        "feature": {"label": target_label, "value": feat},
+        "dimensions": dims,
+        "dimension": dims[0] if len(dims) == 1 else ("all" if not dims else "combo"),
+        "dimension_label": label,
+        "feature": {
+            "label": " + ".join(f["label"] for f in features) if features else "全部",
+            "value": "；".join(f["value"] for f in features) if features else "不筛选，全市场历史样本",
+        },
+        "features": features,
         "samples": n,
         "total_samples": base_total,
         "shrunk": shrunk,
-        "buckets": buckets,
+        "relaxed": relaxed,
+        "up": {"prob_pct": up_prob, "base_pct": up_base, "buckets": up_rows},
+        "down": {"prob_pct": down_prob, "base_pct": down_base, "buckets": down_rows},
+        # 兼容旧平铺字段
+        "buckets": up_rows + down_rows,
+        "up_prob_pct": up_prob,
+        "down_prob_pct": down_prob,
         "ci_low_pct": lo,
         "ci_high_pct": hi,
         "note": " ".join(notes),
