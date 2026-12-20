@@ -12,7 +12,8 @@ from fastapi import APIRouter, HTTPException
 from data.service import DataService
 
 from ...core.analysis import (
-    limit_pools, limitup_track, market, market_macro, market_temperature, sentiment,
+    limit_pools, limitup_playbook, limitup_track, market, market_macro,
+    market_temperature, sentiment,
 )
 from ...services import news_service
 from ...services.token_store import load_token
@@ -301,3 +302,43 @@ def market_limitup_track(day: date | None = None, history: int = 10, refresh: bo
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"计算昨日涨停追踪失败：{exc}")
+
+
+@lru_cache(maxsize=8)
+def _limitup_playbook_cached(day_iso: str) -> dict:
+    return limitup_playbook.playbook(date.fromisoformat(day_iso))
+
+
+@router.get("/market/limitup-playbook")
+def market_limitup_playbook(day: date | None = None, code: str | None = None,
+                            refresh: bool = False):
+    """明日打板预演计划：所选交易日涨停板在下一交易日的条件化操作预案。
+
+    每只涨停股给出定位/优先级、竞价观察点（高开阈值/竞价金额参考/板块联动/同梯队/
+    封板质量）、强中弱三档情景（持仓与空仓动作、仓位）、关键价位与风控提示；
+    并附市场环境（温度/封板率/昨日涨停溢价/梯队晋级率/仓位建议）。
+    传 code 时只返回该股计划（plan 字段）；全部基于目标日及之前数据，非实时行情。
+    """
+    target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
+    try:
+        if refresh:
+            out = limitup_playbook.playbook(target, refresh=True)
+        else:
+            out = _limitup_playbook_cached(target.isoformat())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"计算明日预演计划失败：{exc}")
+    if code:
+        wanted = code.strip().split(".")[0]
+        hit = next((p for p in out.get("plans") or []
+                    if str(p.get("code")) == wanted), None)
+        out = dict(out)
+        out["plans"] = [hit] if hit else []
+        out["plan"] = hit
+        if hit is None and out.get("available"):
+            out["note"] = (f"{code} 不在 {out.get('date')} 涨停板池中，无法生成打板预演计划；"
+                           + str(out.get("note") or ""))
+    return out
