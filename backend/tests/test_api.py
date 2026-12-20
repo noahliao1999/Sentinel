@@ -64,9 +64,12 @@ def test_backtest_run_no_data_returns_400(monkeypatch):
     assert r.status_code == 400
 
 
-def test_pull_requires_token():
+def test_pull_requires_token(tmp_path, monkeypatch):
+    """既没传 token、本机也没保存 Token 时拒绝拉取。"""
+    monkeypatch.setenv("SENTINEL_DATA_DIR", str(tmp_path))
     r = client.post("/api/v1/data/pull", json={"years": 1})
-    assert r.status_code in (400, 422)  # token 必填
+    assert r.status_code in (400, 422)
+    assert "Token" in r.json()["detail"]
 
 
 def test_pull_requires_years_or_range():

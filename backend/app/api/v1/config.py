@@ -1,13 +1,14 @@
-"""本机配置接口：Token 的读取与保存。
+"""本机配置接口：Token、服务概览、Tushare 与大模型连接自检。
 
-Token 只保存在运行服务的这台电脑上，不进 git、不上传外部服务。
+Token/密钥只保存在运行服务的这台电脑上，不进 git、不上传外部服务。
 前端从接口读取，避免 localStorage 按浏览器/端口隔离导致"换了地址就没了"。
+密钥类字段只返回是否已配置与脱敏预览，不回传明文（Tushare Token 编辑框除外）。
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from ...services import llm_store
+from ...services import llm_store, settings_service
 from ...services.token_store import clear_token, load_token, save_token
 
 router = APIRouter(tags=["config"])
@@ -62,3 +63,29 @@ def put_llm(payload: LlmPayload):
 def delete_llm():
     llm_store.clear_config()
     return {"ok": True}
+
+
+class TushareCheckPayload(BaseModel):
+    token: str = ""
+
+
+@router.get("/config/overview")
+def get_overview(request: Request):
+    """设置模块环境总览：服务运行信息、Tushare / 大模型配置状态、本地数据与缓存。"""
+    base = str(request.base_url).rstrip("/")
+    return settings_service.overview(base)
+
+
+@router.post("/config/tushare/check")
+def check_tushare(payload: TushareCheckPayload):
+    """验证 Tushare Token：token 为空时验证已保存的 Token。"""
+    return settings_service.check_tushare(payload.token)
+
+
+@router.post("/config/llm/test")
+def test_llm():
+    """用已保存的大模型配置发一条最小请求，验证地址、模型名与密钥。"""
+    try:
+        return settings_service.test_llm()
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))

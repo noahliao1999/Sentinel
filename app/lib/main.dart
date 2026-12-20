@@ -28,7 +28,21 @@ class SentinelApp extends StatefulWidget {
 }
 
 class _SentinelAppState extends State<SentinelApp> {
+  static const _moduleCount = 5; // 设置之前的业务模块数量
+
   int _index = 0;
+  SettingsTab _settingsTab = SettingsTab.service;
+  int _settingsEpoch = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 设置模块里的「启动默认页」：仅接受业务模块下标，缺省停在量化回测。
+    final saved = int.tryParse(widget.store.readString('ui.startPage') ?? '');
+    if (saved != null && saved >= 0 && saved < _moduleCount) {
+      _index = saved;
+    }
+  }
 
   String get _baseUrl {
     final url = widget.store.readString('server.baseUrl') ?? '';
@@ -56,10 +70,25 @@ class _SentinelAppState extends State<SentinelApp> {
         icon: Icon(Icons.account_balance_wallet_outlined),
         selectedIcon: Icon(Icons.account_balance_wallet),
         label: Text('资金管理')),
+    NavigationRailDestination(
+        icon: Icon(Icons.settings_outlined),
+        selectedIcon: Icon(Icons.settings),
+        label: Text('设置')),
   ];
+
+  void _openSettings([SettingsTab? tab]) {
+    setState(() {
+      if (tab != null) {
+        _settingsTab = tab;
+        _settingsEpoch++;
+      }
+      _index = _moduleCount;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final baseUrl = _baseUrl;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: '哨兵 Sentinel',
@@ -133,13 +162,8 @@ class _SentinelAppState extends State<SentinelApp> {
                           ),
                           const SizedBox(height: 10),
                           IconButton(
-                            tooltip: '设置（大模型）',
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    SettingsPage(baseUrl: _baseUrl),
-                              ),
-                            ),
+                            tooltip: '设置',
+                            onPressed: () => _openSettings(),
                             icon: const Icon(Icons.settings_outlined, size: 18),
                           ),
                           IconButton(
@@ -162,13 +186,28 @@ class _SentinelAppState extends State<SentinelApp> {
             const VerticalDivider(width: 1),
             Expanded(
               child: IndexedStack(
+                // 服务地址变更后整体重建业务页，保证各模块按新地址重新取数。
+                key: ValueKey('pages-$baseUrl'),
                 index: _index,
                 children: [
-                  QuantPage(store: widget.store),
+                  QuantPage(
+                    store: widget.store,
+                    onOpenSettings: () => _openSettings(SettingsTab.service),
+                    onOpenData: () => _openSettings(SettingsTab.data),
+                  ),
                   LeadersPage(store: widget.store),
                   LimitUpPage(store: widget.store),
                   MacroPage(store: widget.store),
                   FundsPage(store: widget.store),
+                  SettingsPage(
+                    key: ValueKey('settings-$baseUrl-$_settingsEpoch'),
+                    baseUrl: baseUrl,
+                    store: widget.store,
+                    embedded: true,
+                    initialTab: _settingsTab,
+                    onTabChanged: (tab) => _settingsTab = tab,
+                    onServerChanged: () => setState(() {}),
+                  ),
                 ],
               ),
             ),

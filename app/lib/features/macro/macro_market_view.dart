@@ -831,7 +831,7 @@ class _AiMacroCardState extends State<_AiMacroCard> {
 
   void _openSettings() {
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => SettingsPage(baseUrl: widget.baseUrl),
+      builder: (_) => SettingsPage(baseUrl: widget.baseUrl, initialTab: SettingsTab.llm),
     ));
   }
 
@@ -889,7 +889,7 @@ class _AiMacroCardState extends State<_AiMacroCard> {
               style: const TextStyle(fontSize: 10, color: AppColors.muted)),
         ],
         if (review == null && !_busy && !needsConfig && _error == null)
-          const Text('未配置模型时，请到左下角设置中填写 OpenAI 兼容的 API 地址与模型名。',
+          const Text('未配置模型时，请到左侧导航「设置 → 大模型」中填写 OpenAI 兼容的 API 地址与模型名。',
               style: TextStyle(fontSize: 11, color: AppColors.muted)),
       ],
     );

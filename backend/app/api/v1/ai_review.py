@@ -232,15 +232,8 @@ def _context_payload(code: str, target: date) -> dict:
 
 
 def _endpoint(base_url: str) -> str:
-    base = base_url.rstrip("/")
-    if base.endswith("/chat/completions"):
-        return base
-    # 智谱 /api/paas/v4、Kimi /v1、百炼 /compatible-mode/v1 等已带版本号的
-    # OpenAI 兼容地址不能再补 /v1；只给裸域名补。
-    last = base.rsplit("/", 1)[-1].lower()
-    if last.startswith("v") and last[1:].isdigit():
-        return base + "/chat/completions"
-    return base + "/v1/chat/completions"
+    """兼容旧引用；实现已收敛到 llm_store.chat_endpoint（设置页自检也复用）。"""
+    return llm_store.chat_endpoint(base_url)
 
 
 @router.post("/ai-review")

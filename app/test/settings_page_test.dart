@@ -1,23 +1,147 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:app/core/api_client.dart';
 import 'package:app/core/app_theme.dart';
+import 'package:app/core/local_store.dart';
 import 'package:app/features/analysis/market_repository.dart';
+import 'package:app/features/quant/quant_models.dart';
 import 'package:app/features/settings/settings_page.dart';
+import 'package:app/features/settings/settings_repository.dart';
 
-class _FakeRepo extends MarketRepository {
-  _FakeRepo() : super(ApiClient(baseUrl: 'http://127.0.0.1:1'));
+SettingsOverview _overview({
+  String baseUrl = '',
+  String model = '',
+  bool apiKeySet = false,
+  bool hasData = true,
+  String tokenPreview = '',
+}) {
+  return SettingsOverview(
+    service: ServiceInfo(
+      name: '哨兵 Sentinel',
+      version: '1.0.0',
+      serverUrl: 'http://127.0.0.1:8002',
+      python: '3.13.12',
+      platform: 'macOS',
+      dataDir: '/tmp/vigil-data',
+      startedAt: '2026-12-20T15:00:00+08:00',
+      uptimeSec: 3725,
+    ),
+    tushare: TushareInfo(
+      configured: tokenPreview.isNotEmpty,
+      preview: tokenPreview,
+      tokenFile: '/tmp/vigil-data/token.txt',
+      industry: IndustryInfo(
+        ready: true,
+        file: '/tmp/vigil-data/industry.csv',
+        updatedAt: '2026-12-19T16:42:59+08:00',
+        sizeBytes: 189991,
+      ),
+    ),
+    llm: LlmConfig(
+      baseUrl: baseUrl,
+      model: model,
+      apiKeySet: apiKeySet,
+      configured: baseUrl.isNotEmpty && model.isNotEmpty,
+    ),
+    llmFile: '/tmp/vigil-data/llm_config.json',
+    data: DataSummary.fromJson({
+      'has_data': hasData,
+      'years': hasData ? [2025, 2026] : [],
+      'start': hasData ? '2025-01-02' : null,
+      'end': hasData ? '2026-12-18' : null,
+      'trading_days': hasData ? 366 : 0,
+      'rows': hasData ? 1250000 : 0,
+      'stocks': hasData ? 5611 : 0,
+      'size_bytes': hasData ? 78000000 : 0,
+      'files': hasData
+          ? [
+              {
+                'year': 2025,
+                'rows': 600000,
+                'stocks': 5500,
+                'trading_days': 242,
+                'start': '2025-01-02',
+                'end': '2025-12-31',
+                'size_bytes': 38000000,
+              },
+              {
+                'year': 2026,
+                'rows': 650000,
+                'stocks': 5611,
+                'trading_days': 124,
+                'start': '2026-01-05',
+                'end': '2026-12-18',
+                'size_bytes': 40000000,
+              },
+            ]
+          : [],
+    }),
+    cache: CacheInfo(
+      dir: '/tmp/vigil-data/limit_pools',
+      files: 1,
+      latest: '2026-12-18',
+      sizeBytes: 39807,
+    ),
+    note: '所有配置只保存在本机数据目录',
+  );
+}
 
-  LlmConfig config = LlmConfig(
-      baseUrl: '', model: '', apiKeySet: false, configured: false);
-  String? savedBase;
-  String? savedModel;
-  String? savedKey;
-  bool cleared = false;
+class _FakeSettingsRepo extends SettingsRepository {
+  _FakeSettingsRepo() : super(ApiClient(baseUrl: 'http://127.0.0.1:1'));
+
+  String savedBase = '';
+  String savedModel = '';
+  String savedKey = '';
+  String savedToken = '';
+  bool llmCleared = false;
+  bool tokenCleared = false;
+  bool cacheCleared = false;
+  bool industryRefreshed = false;
+  int? pulledYears;
+  String? pulledStart;
+  String? pulledEnd;
+  int overviewCalls = 0;
 
   @override
-  Future<LlmConfig> llmConfig() async => config;
+  Future<SettingsOverview> overview() async {
+    overviewCalls++;
+    return _overview(
+      baseUrl: savedBase,
+      model: savedModel,
+      apiKeySet: savedKey.isNotEmpty,
+      tokenPreview: savedToken.isEmpty
+          ? ''
+          : '••••${savedToken.substring(savedToken.length - 4)}',
+    );
+  }
+
+  @override
+  Future<int> ping() async => 12;
+
+  @override
+  Future<void> saveToken(String token) async {
+    savedToken = token;
+  }
+
+  @override
+  Future<void> clearToken() async {
+    tokenCleared = true;
+    savedToken = '';
+  }
+
+  @override
+  Future<CheckResult> checkTushare({String token = ''}) async {
+    return CheckResult(
+        ok: true, message: 'Token 可用：近 14 天返回 10 个交易日（最近 2026-12-18）');
+  }
+
+  @override
+  Future<int> refreshIndustry() async {
+    industryRefreshed = true;
+    return 5781;
+  }
 
   @override
   Future<LlmConfig> saveLlmConfig({
@@ -28,42 +152,100 @@ class _FakeRepo extends MarketRepository {
     savedBase = baseUrl;
     savedModel = model;
     savedKey = apiKey;
-    config = LlmConfig(
-        baseUrl: baseUrl, model: model, apiKeySet: apiKey.isNotEmpty,
+    return LlmConfig(
+        baseUrl: baseUrl,
+        model: model,
+        apiKeySet: apiKey.isNotEmpty,
         configured: true);
-    return config;
   }
 
   @override
   Future<void> clearLlmConfig() async {
-    cleared = true;
-    config = LlmConfig(
-        baseUrl: '', model: '', apiKeySet: false, configured: false);
+    llmCleared = true;
+    savedBase = '';
+    savedModel = '';
+    savedKey = '';
+  }
+
+  @override
+  Future<CheckResult> testLlm() async => CheckResult(
+      ok: true, message: '连接成功，模型回复：ok', latencyMs: 320, model: savedModel);
+
+  @override
+  Future<String> startPull({int? years, String? start, String? end}) async {
+    pulledYears = years;
+    pulledStart = start;
+    pulledEnd = end;
+    return 'task-1';
+  }
+
+  @override
+  Future<Map<String, dynamic>> pullStatus(String taskId) async => {
+        'task_id': taskId,
+        'status': 'done',
+        'done': 3,
+        'total': 3,
+        'message': '完成，新增 3 个交易日、9000 条记录',
+      };
+
+  @override
+  Future<CacheClearResult> clearCache() async {
+    cacheCleared = true;
+    return CacheClearResult(
+        ok: true, removedFiles: 1, freedBytes: 39807, message: '已清理 1 个缓存文件并重置内存缓存');
   }
 }
 
-void main() {
-  testWidgets('设置页：显示已保存配置并保存新的模型参数', (tester) async {
-    final repo = _FakeRepo()
-      ..config = LlmConfig(
-          baseUrl: 'https://api.example.com/v1',
-          model: 'gpt-4o-mini',
-          apiKeySet: true,
-          configured: true);
-    // 直接构造带自定义 repo 的页面：通过注入点替换默认仓库。
-    await tester.pumpWidget(MaterialApp(
+Future<void> _tapTab(WidgetTester tester, String label) async {
+  await tester.tap(find.widgetWithText(InkWell, label).first);
+  await tester.pumpAndSettle();
+}
+
+Widget _host(_FakeSettingsRepo repo,
+        {LocalStore? store, SettingsTab initialTab = SettingsTab.service}) =>
+    MaterialApp(
       theme: AppTheme.dark,
-      home: _SettingsHost(repo: repo),
-    ));
+      home: SettingsPage(
+        baseUrl: 'http://127.0.0.1:1',
+        repository: repo,
+        store: store,
+        initialTab: initialTab,
+      ),
+    );
+
+void main() {
+  testWidgets('设置模块：默认展示服务配置与环境状态', (tester) async {
+    final repo = _FakeSettingsRepo()..savedToken = 'secret-abcd1234';
+    await tester.pumpWidget(_host(repo));
     await tester.pumpAndSettle();
 
-    expect(find.text('设置 · 大模型'), findsOneWidget);
+    expect(find.text('SETTINGS / 设置'), findsOneWidget);
+    expect(find.text('环境状态'), findsOneWidget);
+    expect(find.text('服务连接'), findsWidgets);
+    expect(find.text('服务配置'), findsOneWidget);
+    expect(find.text('数据管理'), findsOneWidget);
+    expect(find.text('Tushare'), findsWidgets);
+    expect(find.text('大模型'), findsWidgets);
+    expect(find.text('偏好与关于'), findsOneWidget);
+    expect(find.textContaining('已配置 ••••1234'), findsOneWidget);
+    expect(find.text('哨兵 Sentinel v1.0.0'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('设置 · 大模型：显示已保存配置并保存新的模型参数', (tester) async {
+    final repo = _FakeSettingsRepo()
+      ..savedBase = 'https://api.example.com/v1'
+      ..savedModel = 'gpt-4o-mini'
+      ..savedKey = 'sk-old';
+    await tester.pumpWidget(_host(repo, initialTab: SettingsTab.llm));
+    await tester.pumpAndSettle();
+
+    expect(find.text('OpenAI 兼容接口'), findsOneWidget);
     expect(find.text('https://api.example.com/v1'), findsWidgets);
     expect(find.text('gpt-4o-mini'), findsWidgets);
     expect(find.textContaining('已保存 API Key'), findsOneWidget);
 
-    await tester.enterText(
-        find.byType(TextField).at(2), 'sk-new-key');
+    await tester.enterText(find.byType(TextField).at(2), 'sk-new-key');
     await tester.ensureVisible(find.text('保存'));
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -73,12 +255,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('设置页：国产大模型预设一键填入地址与模型，切换后清空密钥', (tester) async {
-    final repo = _FakeRepo();
-    await tester.pumpWidget(MaterialApp(
-      theme: AppTheme.dark,
-      home: _SettingsHost(repo: repo),
-    ));
+  testWidgets('设置 · 大模型：国产预设一键填入，切换后清空密钥，可测试连接', (tester) async {
+    final repo = _FakeSettingsRepo();
+    await tester.pumpWidget(_host(repo, initialTab: SettingsTab.llm));
     await tester.pumpAndSettle();
 
     await tester.tap(find.widgetWithText(ChoiceChip, 'DeepSeek'));
@@ -105,24 +284,98 @@ void main() {
     expect(fieldAt(1).controller!.text, 'glm-5.4');
     expect(fieldAt(2).controller!.text, isEmpty);
     expect(find.textContaining('glm-4.7-flash'), findsOneWidget);
+
+    // 保存后「测试连接」可用，并展示模型回复与耗时
+    await tester.enterText(find.byType(TextField).at(2), 'sk-zhipu');
+    await tester.ensureVisible(find.text('保存'));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('测试连接'));
+    await tester.tap(find.text('测试连接'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('连接成功'), findsOneWidget);
+    expect(find.textContaining('320 ms'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-}
 
-/// 测试注入：用 _FakeRepo 替换设置页内部创建的仓库。
-class _SettingsHost extends StatefulWidget {
-  const _SettingsHost({required this.repo});
+  testWidgets('设置 · Tushare：保存 Token 并验证，刷新行业分类', (tester) async {
+    final repo = _FakeSettingsRepo();
+    await tester.pumpWidget(_host(repo));
+    await tester.pumpAndSettle();
+    await _tapTab(tester, 'Tushare');
 
-  final _FakeRepo repo;
+    expect(find.text('Tushare Token'), findsWidgets);
+    expect(find.text('行业分类缓存'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'tok-xyz-9876');
+    await tester.ensureVisible(find.text('保存 Token'));
+    await tester.tap(find.text('保存 Token'));
+    await tester.pumpAndSettle();
+    expect(repo.savedToken, 'tok-xyz-9876');
 
-  @override
-  State<_SettingsHost> createState() => _SettingsHostState();
-}
+    await tester.ensureVisible(find.text('验证 Token'));
+    await tester.tap(find.text('验证 Token'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Token 可用'), findsOneWidget);
 
-class _SettingsHostState extends State<_SettingsHost> {
-  @override
-  Widget build(BuildContext context) => SettingsPage(
-        baseUrl: 'http://127.0.0.1:1',
-        repository: widget.repo,
-      );
+    await tester.ensureVisible(find.text('刷新行业分类'));
+    await tester.tap(find.text('刷新行业分类'));
+    await tester.pumpAndSettle();
+    expect(repo.industryRefreshed, isTrue);
+    expect(find.textContaining('覆盖 5,781 只股票'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('设置 · 数据管理：概况、补拉与清理缓存', (tester) async {
+    final repo = _FakeSettingsRepo()..savedToken = 'tok-1234';
+    await tester.pumpWidget(_host(repo, initialTab: SettingsTab.data));
+    await tester.pumpAndSettle();
+
+    expect(find.text('本地行情数据'), findsOneWidget);
+    expect(find.textContaining('2025-01-02 ~ 2026-12-18'), findsOneWidget);
+    expect(find.text('补拉历史数据'), findsOneWidget);
+    expect(find.text('2025'), findsOneWidget);
+    expect(find.text('2026'), findsOneWidget);
+
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, '3 年'));
+    await tester.tap(find.widgetWithText(ChoiceChip, '3 年'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('开始拉取'));
+    await tester.tap(find.text('开始拉取'));
+    await tester.pump();
+    expect(repo.pulledYears, 3);
+    expect(repo.pulledStart, isNull);
+
+    // 2 秒后轮询到 done，定时器被取消并刷新概况
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('完成，新增 3 个交易日'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('清理缓存'));
+    await tester.tap(find.text('清理缓存'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清理'));
+    await tester.pumpAndSettle();
+    expect(repo.cacheCleared, isTrue);
+    expect(find.textContaining('已清理 1 个缓存文件'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('设置 · 偏好：切换启动默认页并保存到本机', (tester) async {
+    SharedPreferences.setMockInitialValues({'ui.startPage': '2'});
+    final store = await LocalStore.create();
+    final repo = _FakeSettingsRepo();
+    await tester.pumpWidget(
+        _host(repo, store: store, initialTab: SettingsTab.general));
+    await tester.pumpAndSettle();
+
+    expect(find.text('界面偏好'), findsWidgets);
+    expect(find.textContaining('当前默认打开「打板」'), findsOneWidget);
+
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, '大盘情绪'));
+    await tester.tap(find.widgetWithText(ChoiceChip, '大盘情绪'));
+    await tester.pumpAndSettle();
+    expect(store.readString('ui.startPage'), '3');
+    expect(find.textContaining('下次启动将默认打开「大盘情绪」'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

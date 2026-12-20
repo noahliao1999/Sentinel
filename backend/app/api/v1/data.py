@@ -6,7 +6,9 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from data.service import DataService
+from ...services import settings_service
 from ...services.pull_service import PullService
+from ...services.token_store import load_token
 
 router = APIRouter(prefix="/data", tags=["数据"])
 
@@ -15,7 +17,7 @@ _pull_service = PullService()
 
 
 class PullRequest(BaseModel):
-    token: str
+    token: str = ""                    # 可不传，默认沿用设置页已保存的 Tushare Token
     years: int | None = None           # 1/3/5/10
     start: str | None = None           # YYYY-MM-DD，与 end 一起用
     end: str | None = None
@@ -39,13 +41,23 @@ def check_range(start: date, end: date):
 
 @router.post("/pull")
 def start_pull(req: PullRequest):
-    """启动后台拉取任务，立即返回 task_id；token 只用于本次拉取，不保存。"""
-    if not req.token or not req.token.strip():
-        raise HTTPException(status_code=400, detail="请填写 Tushare Token")
+    """启动后台拉取任务，立即返回 task_id；token 只用于本次拉取，不保存。
+
+    请求未带 token 时沿用设置页已保存的 Tushare Token，方便设置模块一键补拉。
+    """
+    token = (req.token or "").strip() or load_token()
+    if not token:
+        raise HTTPException(status_code=400, detail="请填写 Tushare Token（可在设置 → Tushare 配置中保存）")
     if req.years is None and not (req.start and req.end):
         raise HTTPException(status_code=400, detail="请选择年限或指定起止日期")
-    task = _pull_service.start(req.token.strip(), req.years, req.start, req.end)
+    task = _pull_service.start(token, req.years, req.start, req.end)
     return {"task_id": task.id, "status": task.status}
+
+
+@router.post("/cache/clear")
+def clear_cache():
+    """清理可再生缓存（打板榜单缓存 + 内存缓存），不影响本地日线数据。"""
+    return settings_service.clear_caches()
 
 
 @router.get("/pull/{task_id}")

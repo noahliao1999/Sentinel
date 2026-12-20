@@ -892,7 +892,7 @@ class _MacroCardState extends State<_MacroCard> {
                 if (needsConfig)
                   OutlinedButton(
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => SettingsPage(baseUrl: widget.baseUrl),
+                      builder: (_) => SettingsPage(baseUrl: widget.baseUrl, initialTab: SettingsTab.llm),
                     )),
                     child: const Text('去设置'),
                   ),
@@ -966,7 +966,7 @@ class _AiReviewCardState extends State<_AiReviewCard> {
 
   void _openSettings() {
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => SettingsPage(baseUrl: widget.baseUrl),
+      builder: (_) => SettingsPage(baseUrl: widget.baseUrl, initialTab: SettingsTab.llm),
     ));
   }
 
@@ -1024,7 +1024,7 @@ class _AiReviewCardState extends State<_AiReviewCard> {
               style: const TextStyle(fontSize: 10, color: AppColors.muted)),
         ],
         if (review == null && !_busy && !needsConfig)
-          Text('未配置模型时，请到左下角设置中填写 OpenAI 兼容的 API 地址与模型名。',
+          Text('未配置模型时，请到左侧导航「设置 → 大模型」中填写 OpenAI 兼容的 API 地址与模型名。',
               style: const TextStyle(fontSize: 11, color: AppColors.muted)),
       ],
     );

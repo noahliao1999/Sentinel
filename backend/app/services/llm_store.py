@@ -70,6 +70,21 @@ def clear_config() -> None:
         path.unlink()
 
 
+def chat_endpoint(base_url: str) -> str:
+    """把用户填写的 OpenAI 兼容地址补全成 /chat/completions 完整地址。
+
+    智谱 /api/paas/v4、Kimi /v1、百炼 /compatible-mode/v1 等已带版本号的
+    地址不能再补 /v1；只给裸域名补 /v1。
+    """
+    base = (base_url or "").rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    last = base.rsplit("/", 1)[-1].lower()
+    if last.startswith("v") and last[1:].isdigit():
+        return base + "/chat/completions"
+    return base + "/v1/chat/completions"
+
+
 def public_config() -> dict:
     """给前端的脱敏视图：不返回密钥明文。"""
     cfg = load_config()

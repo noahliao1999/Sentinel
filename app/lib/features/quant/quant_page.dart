@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
@@ -13,9 +11,18 @@ import 'quant_models.dart';
 import 'quant_repository.dart';
 
 class QuantPage extends StatefulWidget {
-  const QuantPage({super.key, required this.store});
+  const QuantPage({
+    super.key,
+    required this.store,
+    this.onOpenSettings,
+    this.onOpenData,
+  });
 
   final LocalStore store;
+
+  /// 跳转到设置模块的「服务配置」「数据管理」。
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenData;
 
   @override
   State<QuantPage> createState() => _QuantPageState();
@@ -25,7 +32,6 @@ class _QuantPageState extends State<QuantPage> {
   late final ApiClient _api;
   late final QuantRepository _repo;
 
-  final _tokenController = TextEditingController();
   final _startController = TextEditingController();
   final _endController = TextEditingController();
   final Map<StrategyField, TextEditingController> _fieldControllers = {};
@@ -37,8 +43,6 @@ class _QuantPageState extends State<QuantPage> {
   String _message = '';
   bool _busy = false;
   bool _connected = false;
-  String? _pullTaskId;
-  Timer? _timer;
 
   @override
   void initState() {
@@ -50,14 +54,11 @@ class _QuantPageState extends State<QuantPage> {
     final now = DateTime.now();
     _startController.text = _date(now.subtract(const Duration(days: 365)));
     _endController.text = _date(now);
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
     _load();
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
-    _tokenController.dispose();
     _startController.dispose();
     _endController.dispose();
     for (final controller in _fieldControllers.values) {
@@ -74,18 +75,12 @@ class _QuantPageState extends State<QuantPage> {
     final errors = <String>[];
     var connected = false;
     try {
-      final token = await _repo.getToken();
-      _tokenController.text = token;
+      _summary = await _repo.dataSummary();
       connected = true;
     } catch (e) {
-      errors.add('服务连接：$e');
+      errors.add('数据状态：$e');
     }
     if (connected) {
-      try {
-        _summary = await _repo.dataSummary();
-      } catch (e) {
-        errors.add('数据状态：$e');
-      }
       try {
         _groups = await _repo.strategyParams();
       } catch (e) {
@@ -99,55 +94,6 @@ class _QuantPageState extends State<QuantPage> {
       _error = errors.isEmpty ? null : errors.join('\n');
       if (errors.isEmpty) _message = '已连接服务，可以开始回测。';
     });
-  }
-
-  Future<void> _clearToken() async {
-    await _repo.clearToken();
-    _tokenController.clear();
-  }
-
-  Future<void> _openSettings() async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => _ConnectionDialog(
-        initialUrl: _api.baseUrl,
-        initialToken: _tokenController.text,
-        onSave: _applyConnection,
-        onClearToken: _clearToken,
-      ),
-    );
-    if (!mounted || saved != true) return;
-    setState(() => _message = '连接设置已保存。');
-    await _load();
-  }
-
-  Future<void> _applyConnection(String url, String token) async {
-    await widget.store.writeString('server.baseUrl', url);
-    _api.baseUrl = url;
-    await _repo.saveToken(token);
-    _tokenController.text = token;
-  }
-
-  Future<void> _startPull(int years) async {
-    final token = _tokenController.text.trim();
-    if (token.isEmpty) {
-      throw Exception('还没有填 Tushare Token，请点右上角「连接设置」填好再来');
-    }
-    final taskId = await _repo.startPull(token: token, years: years);
-    if (!mounted) return;
-    setState(() {
-      _error = null;
-      _pullTaskId = taskId;
-      _message = '数据拉取任务已提交，正在后台执行…';
-    });
-  }
-
-  Future<void> _openData() async {
-    if (_busy || _pullTaskId != null) return;
-    await showDialog<bool>(
-      context: context,
-      builder: (_) => _DataDialog(summary: _summary, onPull: _startPull),
-    );
   }
 
   void _openBacktest() {
@@ -165,35 +111,6 @@ class _QuantPageState extends State<QuantPage> {
         ),
       ),
     );
-  }
-
-  void _poll() {
-    if (_pullTaskId != null) {
-      _repo.pullStatus(_pullTaskId!).then((status) {
-        if (!mounted) return;
-        final s = status['status']?.toString();
-        if (s == 'done' || s == 'error') {
-          _pullTaskId = null;
-          _message = status['message']?.toString() ?? '拉取结束';
-          if (s == 'error') _error = status['error']?.toString();
-          _loadDataSummary();
-        } else if (s == 'running') {
-          setState(() =>
-              _message = '拉取中 ${status['done']}/${status['total']} · ${status['message']}');
-        }
-      }).catchError((e) {
-        if (mounted) setState(() => _error = e.toString());
-      });
-    }
-  }
-
-  Future<void> _loadDataSummary() async {
-    try {
-      final summary = await _repo.dataSummary();
-      if (mounted) setState(() => _summary = summary);
-    } catch (_) {
-      // 拉取完成后的刷新失败不影响主流程
-    }
   }
 
   @override
@@ -366,14 +283,9 @@ class _QuantPageState extends State<QuantPage> {
           ),
           const SizedBox(width: 10),
           OutlinedButton.icon(
-            onPressed: _busy || _pullTaskId != null ? null : _openData,
-            icon: Icon(
-              _pullTaskId != null ? Icons.sync : Icons.tune,
-              size: 15,
-            ),
-            label: Text(_pullTaskId != null
-                ? '拉取中…'
-                : (hasData ? '数据管理' : '拉取数据')),
+            onPressed: _busy ? null : widget.onOpenData,
+            icon: const Icon(Icons.tune, size: 15),
+            label: Text(hasData ? '数据管理' : '拉取数据'),
             style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.inkSoft,
               side: const BorderSide(color: AppColors.lineStrong),
@@ -393,7 +305,7 @@ class _QuantPageState extends State<QuantPage> {
     final host = Uri.tryParse(_api.baseUrl)?.authority ?? _api.baseUrl;
     final color = _connected ? AppColors.down : AppColors.up;
     return OutlinedButton.icon(
-      onPressed: _busy ? null : _openSettings,
+      onPressed: _busy ? null : widget.onOpenSettings,
       icon: Icon(
         _connected ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
         size: 16,
@@ -436,342 +348,6 @@ class _QuantPageState extends State<QuantPage> {
           if (n != null) field.value = field.type == 'int' ? n.toInt() : n;
         },
       ),
-    );
-  }
-}
-
-/// 连接设置弹窗：服务地址和 Token 是一次性配置，收在右上角按钮里。
-class _ConnectionDialog extends StatefulWidget {
-  const _ConnectionDialog({
-    required this.initialUrl,
-    required this.initialToken,
-    required this.onSave,
-    required this.onClearToken,
-  });
-
-  final String initialUrl;
-  final String initialToken;
-  final Future<void> Function(String url, String token) onSave;
-  final Future<void> Function() onClearToken;
-
-  @override
-  State<_ConnectionDialog> createState() => _ConnectionDialogState();
-}
-
-class _ConnectionDialogState extends State<_ConnectionDialog> {
-  late final TextEditingController _urlController;
-  late final TextEditingController _tokenController;
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _urlController = TextEditingController(text: widget.initialUrl);
-    _tokenController = TextEditingController(text: widget.initialToken);
-  }
-
-  @override
-  void dispose() {
-    _urlController.dispose();
-    _tokenController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final url = _urlController.text.trim();
-    if (url.isEmpty) {
-      setState(() => _error = '服务地址不能为空');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.onSave(url, _tokenController.text.trim());
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = e.toString();
-      });
-    }
-  }
-
-  Future<void> _clear() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.onClearToken();
-      if (!mounted) return;
-      _tokenController.clear();
-      setState(() => _busy = false);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = e.toString();
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('连接设置'),
-      content: SizedBox(
-        width: 460,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              '服务地址和 Token 只需配置一次，之后会自动记住。\n'
-              'Token 只保存在运行服务的这台电脑上，不会上传。',
-              style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.5),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _urlController,
-              decoration: const InputDecoration(
-                labelText: '服务地址',
-                helperText: '桌面端默认 http://127.0.0.1:8002',
-              ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _tokenController,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Tushare Token',
-                helperText: '只用于拉数据',
-              ),
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!,
-                  style: const TextStyle(fontSize: 12, color: AppColors.up)),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : _clear,
-          child: const Text('清除 Token'),
-        ),
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _busy ? null : _save,
-          child: const Text('保存并连接'),
-        ),
-      ],
-    );
-  }
-}
-
-/// 数据管理弹窗：历史数据是一次性拉取操作，收在这里；同时展示本机已有数据明细。
-class _DataDialog extends StatefulWidget {
-  const _DataDialog({required this.summary, required this.onPull});
-
-  final DataSummary? summary;
-  final Future<void> Function(int years) onPull;
-
-  @override
-  State<_DataDialog> createState() => _DataDialogState();
-}
-
-class _DataDialogState extends State<_DataDialog> {
-  int _years = 1;
-  bool _busy = false;
-  String? _error;
-
-  Future<void> _pull() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.onPull(_years);
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = e.toString().replaceFirst('Exception: ', '');
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.summary;
-    final hasData = s?.hasData ?? false;
-    return AlertDialog(
-      title: const Text('数据管理'),
-      content: SizedBox(
-        width: 580,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (hasData) ...[
-                Text(
-                  '已有数据 ${s!.start ?? ''} ~ ${s.end ?? ''}',
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.ink),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${s.years.length} 个年份 · ${thousands(s.tradingDays)} 个交易日 · '
-                  '${thousands(s.stocks)} 只股票 · ${countLabel(s.rows)}条 · ${fileSize(s.sizeBytes)}',
-                  style: const TextStyle(fontSize: 11, color: AppColors.muted),
-                ),
-                const SizedBox(height: 12),
-                _yearTable(s.files),
-              ] else
-                const EmptyHint(text: '本机还没有历史数据，先在下面拉取一次'),
-              const SizedBox(height: 18),
-              const Divider(height: 1, color: AppColors.line),
-              const SizedBox(height: 16),
-              const Text(
-                '补拉历史数据',
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.ink),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                '只需拉一次；已拉过的交易日会自动跳过，只补缺的部分。选 1 年就是补最近一年。',
-                style: TextStyle(fontSize: 11, color: AppColors.muted, height: 1.5),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 10,
-                children: [1, 3, 5, 10].map((year) {
-                  return ChoiceChip(
-                    label: Text('$year 年'),
-                    selected: _years == year,
-                    onSelected: _busy
-                        ? null
-                        : (_) => setState(() => _years = year),
-                  );
-                }).toList(),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(_error!,
-                    style: const TextStyle(fontSize: 12, color: AppColors.up)),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-          child: const Text('关闭'),
-        ),
-        FilledButton.icon(
-          onPressed: _busy ? null : _pull,
-          icon: _busy
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.download, size: 16),
-          label: Text(_busy ? '提交中…' : '开始拉取'),
-        ),
-      ],
-    );
-  }
-
-  Widget _yearTable(List<DataYearInfo> files) {
-    Widget row({
-      required String year,
-      required String days,
-      required String stocks,
-      required String span,
-      required String size,
-      bool header = false,
-    }) {
-      final size0 = header ? 11.0 : 12.0;
-      final color = header ? AppColors.muted : AppColors.inkSoft;
-      final numberStyle =
-          AppTheme.number.copyWith(fontSize: size0, color: color);
-      return Container(
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-                color: AppColors.line.withValues(alpha: 0.6), width: 1),
-          ),
-        ),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 64,
-              child: Text(
-                year,
-                style: TextStyle(
-                  fontSize: size0,
-                  color: header ? AppColors.muted : AppColors.ink,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            SizedBox(
-              width: 76,
-              child: Text(days, style: numberStyle, textAlign: TextAlign.right),
-            ),
-            SizedBox(
-              width: 84,
-              child: Text(stocks,
-                  style: numberStyle, textAlign: TextAlign.right),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(span, style: numberStyle),
-              ),
-            ),
-            SizedBox(
-              width: 64,
-              child: Text(size, style: numberStyle, textAlign: TextAlign.right),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Column(
-      children: [
-        row(
-            year: '年份',
-            days: '交易日',
-            stocks: '股票数',
-            span: '覆盖区间',
-            size: '大小',
-            header: true),
-        ...files.map((f) => row(
-              year: '${f.year}',
-              days: thousands(f.tradingDays),
-              stocks: thousands(f.stocks),
-              span: '${f.start ?? '-'} ~ ${f.end ?? '-'}',
-              size: fileSize(f.sizeBytes),
-            )),
-      ],
     );
   }
 }
