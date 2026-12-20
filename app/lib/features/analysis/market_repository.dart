@@ -79,6 +79,7 @@ class StockDetail {
     this.quote,
     this.bars = const [],
     this.odds,
+    this.factors,
     required this.stats,
   });
 
@@ -91,6 +92,7 @@ class StockDetail {
   final StockQuote? quote;
   final List<StockBar> bars;
   final NextLimitOdds? odds;
+  final StockFactors? factors;
   final Map<String, dynamic> stats;
 
   factory StockDetail.fromJson(Map<String, dynamic> json) => StockDetail(
@@ -110,6 +112,9 @@ class StockDetail {
         odds: json['odds'] == null
             ? null
             : NextLimitOdds.fromJson(Map<String, dynamic>.from(json['odds'] as Map)),
+        factors: json['factors'] == null
+            ? null
+            : StockFactors.fromJson(Map<String, dynamic>.from(json['factors'] as Map)),
         stats: json['stats'] is Map
             ? Map<String, dynamic>.from(json['stats'] as Map)
             : <String, dynamic>{},
@@ -266,6 +271,85 @@ class OddsFactor {
         value: json['value']?.toString() ?? '',
         samples: asInt(json['samples']),
         ratePct: asDouble(json['rate_pct']),
+      );
+}
+
+/// 个股三维研判（资金面 / 技术面 / 情绪面），对应后端 factors。
+/// 分数为 0-100 相对刻度，50 中性，仅作参考。
+class StockFactors {
+  StockFactors({
+    required this.available,
+    this.overall,
+    this.overallLevel = '',
+    this.dimensions = const [],
+    this.note = '',
+  });
+
+  final bool available;
+  final double? overall;
+  final String overallLevel;
+  final List<FactorDimension> dimensions;
+  final String note;
+
+  factory StockFactors.fromJson(Map<String, dynamic> json) => StockFactors(
+        available: json['available'] == true,
+        overall: json['overall'] == null ? null : asDouble(json['overall']),
+        overallLevel: json['overall_level']?.toString() ?? '',
+        dimensions: ((json['dimensions'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => FactorDimension.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+/// 单个维度（资金面/技术面/情绪面）及其分项。
+class FactorDimension {
+  FactorDimension({
+    required this.name,
+    this.score,
+    this.level = '',
+    this.items = const [],
+    this.note = '',
+  });
+
+  final String name;
+  final double? score;
+  final String level;
+  final List<FactorItem> items;
+  final String note;
+
+  factory FactorDimension.fromJson(Map<String, dynamic> json) => FactorDimension(
+        name: json['name']?.toString() ?? '',
+        score: json['score'] == null ? null : asDouble(json['score']),
+        level: json['level']?.toString() ?? '',
+        items: ((json['items'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => FactorItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+/// 维度下的一个分项指标。
+class FactorItem {
+  FactorItem({
+    required this.name,
+    this.value = '',
+    this.score,
+    this.desc = '',
+  });
+
+  final String name;
+  final String value;
+  final double? score;
+  final String desc;
+
+  factory FactorItem.fromJson(Map<String, dynamic> json) => FactorItem(
+        name: json['name']?.toString() ?? '',
+        value: json['value']?.toString() ?? '',
+        score: json['score'] == null ? null : asDouble(json['score']),
+        desc: json['desc']?.toString() ?? '',
       );
 }
 

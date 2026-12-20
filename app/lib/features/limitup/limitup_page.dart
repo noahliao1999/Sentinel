@@ -5,7 +5,6 @@ import '../../core/app_theme.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
 import '../analysis/market_repository.dart' as market;
-import 'limit_pool_logic.dart';
 import 'limitup_market_view.dart';
 import 'limitup_models.dart';
 import 'limitup_store.dart';

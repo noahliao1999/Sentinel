@@ -85,6 +85,42 @@ final detailJson = {
     ],
     'note': '基于目标日之前 34675 个真实封板样本，历史经验频率非预测。',
   },
+  'factors': {
+    'available': true,
+    'date': '2026-12-18',
+    'overall': 66.1,
+    'overall_level': '中性偏强',
+    'dimensions': [
+      {
+        'name': '资金面',
+        'score': 57.0,
+        'level': '中性偏强',
+        'items': [
+          {'name': '量比（量能）', 'value': '1.60', 'score': 49.9, 'desc': '量比说明'},
+        ],
+        'note': '资金面为量价代理指标。',
+      },
+      {
+        'name': '技术面',
+        'score': 80.0,
+        'level': '偏强',
+        'items': [
+          {'name': '均线排列', 'value': '4/4', 'score': 100.0, 'desc': '多头排列'},
+        ],
+        'note': '技术面说明。',
+      },
+      {
+        'name': '情绪面',
+        'score': 61.3,
+        'level': '中性偏强',
+        'items': [
+          {'name': '封板质量', 'value': '一字板', 'score': 95.0, 'desc': '封板分层'},
+        ],
+        'note': '情绪面说明。',
+      },
+    ],
+    'note': '资金面为量价代理，分数仅作参考刻度。',
+  },
 };
 
 Widget _app() => MaterialApp(
@@ -127,6 +163,31 @@ void main() {
     expect(find.text('近期强度'), findsOneWidget);
     expect(find.text('近期日线'), findsOneWidget);
     expect(find.text('涨停封板'), findsWidgets);
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('详情页：三维研判展示综合分与三个维度，可展开分项', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    expect(find.text('三维研判 · 资金 / 技术 / 情绪'), findsOneWidget);
+    expect(find.text('66.1'), findsOneWidget); // 综合分
+    expect(find.text('资金面'), findsOneWidget);
+    expect(find.text('技术面'), findsOneWidget);
+    expect(find.text('情绪面'), findsOneWidget);
+
+    // 分项默认收起
+    expect(find.text('量比（量能）  1.60'), findsNothing);
+
+    // 点击资金面行展开分项
+    await tester.tap(find.text('资金面'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('量比（量能）'), findsOneWidget);
+    expect(find.text('资金面为量价代理指标。'), findsOneWidget);
 
     expect(tester.takeException(), isNull);
   });

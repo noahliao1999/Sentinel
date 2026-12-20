@@ -106,6 +106,8 @@ class _StockDetailPageState extends State<StockDetailPage> {
                       const SizedBox(height: 16),
                       _oddsCard(d),
                       const SizedBox(height: 16),
+                      _factorsCard(d),
+                      const SizedBox(height: 16),
                       _factorCard(d),
                       const SizedBox(height: 16),
                       _statsCard(d),
@@ -322,6 +324,19 @@ class _StockDetailPageState extends State<StockDetailPage> {
     );
   }
 
+  // ---------------- 资金/技术/情绪 三维研判 ----------------
+  Widget _factorsCard(StockDetail d) {
+    final f = d.factors;
+    if (f == null || !f.available) {
+      return SectionCard(
+        title: '三维研判 · 资金 / 技术 / 情绪',
+        subtitle: d.date,
+        children: [NoticeBanner(text: f?.note ?? d.note, color: AppColors.muted)],
+      );
+    }
+    return _FactorsCard(f: f);
+  }
+
   // ---------------- 分层因子 ----------------
   Widget _factorCard(StockDetail d) {
     final o = d.odds;
@@ -444,6 +459,226 @@ class _StockDetailPageState extends State<StockDetailPage> {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// 三维研判卡片：综合分 + 资金/技术/情绪三条评分条，可点开展开分项依据。
+class _FactorsCard extends StatefulWidget {
+  const _FactorsCard({required this.f});
+
+  final StockFactors f;
+
+  @override
+  State<_FactorsCard> createState() => _FactorsCardState();
+}
+
+class _FactorsCardState extends State<_FactorsCard> {
+  final Set<String> _expanded = {};
+
+  Color _scoreColor(double? s) {
+    if (s == null) return AppColors.muted;
+    if (s >= 70) return AppColors.up;
+    if (s >= 50) return AppColors.warn;
+    return AppColors.down;
+  }
+
+  IconData _dimIcon(String name) {
+    if (name.contains('资金')) return Icons.account_balance_wallet_outlined;
+    if (name.contains('技术')) return Icons.show_chart;
+    return Icons.people_outline;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = widget.f;
+    final overall = f.overall;
+    final oc = _scoreColor(overall);
+    return SectionCard(
+      title: '三维研判 · 资金 / 技术 / 情绪',
+      subtitle: '${f.overallLevel} · 0-100 相对刻度，50 为中性，仅作参考',
+      action: overall == null
+          ? null
+          : Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: oc.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: oc.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  const Text('综合',
+                      style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                  const SizedBox(width: 6),
+                  Text(overall.toStringAsFixed(1),
+                      style: AppTheme.number.copyWith(
+                          fontSize: 22, fontWeight: FontWeight.w800, color: oc)),
+                ],
+              ),
+            ),
+      children: [
+        ...f.dimensions.map((d) => _dimRow(d)),
+        const SizedBox(height: 10),
+        Text(f.note,
+            style: const TextStyle(fontSize: 11, color: AppColors.muted, height: 1.5)),
+      ],
+    );
+  }
+
+  Widget _dimRow(FactorDimension d) {
+    final s = d.score;
+    final c = _scoreColor(s);
+    final expanded = _expanded.contains(d.name);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() {
+              if (expanded) {
+                _expanded.remove(d.name);
+              } else {
+                _expanded.add(d.name);
+              }
+            }),
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Icon(_dimIcon(d.name), size: 16, color: c),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 56,
+                    child: Text(d.name,
+                        style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.ink)),
+                  ),
+                  Expanded(child: _bar(s, c)),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 44,
+                    child: Text(s == null ? '—' : s.toStringAsFixed(1),
+                        textAlign: TextAlign.right,
+                        style: AppTheme.number.copyWith(
+                            fontSize: 17, fontWeight: FontWeight.w800, color: c)),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 68,
+                    child: Text(d.level,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(fontSize: 11, color: c)),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 18, color: AppColors.muted),
+                ],
+              ),
+            ),
+          ),
+          if (expanded) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceAlt,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ...d.items.map((it) => Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('${it.name}  ${it.value}',
+                                      style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.inkSoft)),
+                                  const SizedBox(height: 2),
+                                  Text(it.desc,
+                                      style: const TextStyle(
+                                          fontSize: 10, color: AppColors.muted)),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            SizedBox(
+                              width: 38,
+                              child: Text(
+                                  it.score == null
+                                      ? '—'
+                                      : it.score!.toStringAsFixed(0),
+                                  textAlign: TextAlign.right,
+                                  style: AppTheme.number.copyWith(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: _scoreColor(it.score))),
+                            ),
+                          ],
+                        ),
+                      )),
+                  if (d.note.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(d.note,
+                        style: const TextStyle(
+                            fontSize: 10, color: AppColors.muted, height: 1.5)),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _bar(double? s, Color c) {
+    final v = (s ?? 0).clamp(0.0, 100.0);
+    return SizedBox(
+      height: 8,
+      child: Stack(
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.surfaceAlt,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+          if (s != null)
+            FractionallySizedBox(
+              widthFactor: v / 100.0,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: c,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+          // 50 中性刻度线
+          const Positioned(
+            left: 49.5,
+            top: 0,
+            bottom: 0,
+            child: SizedBox(width: 1, child: ColoredBox(color: AppColors.lineStrong)),
+          ),
+        ],
+      ),
     );
   }
 }
