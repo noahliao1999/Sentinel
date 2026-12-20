@@ -6,6 +6,7 @@ import '../../core/format.dart';
 import '../../core/ui.dart';
 import '../analysis/market_repository.dart';
 import '../limitup/limit_pool_logic.dart';
+import '../limitup/playbook_position_sheet.dart';
 import '../limitup/playbook_widgets.dart';
 import '../macro/macro_page.dart';
 import '../macro/macro_sections.dart';
@@ -138,6 +139,8 @@ class _StockDetailPageState extends State<StockDetailPage> {
             showName: false,
             embedded: true,
             nextLabel: '下一交易日',
+            onAddPosition: () => showPlaybookPositionSheet(context,
+                plan: plan, date: day),
           ),
           if (_playbookNote != null && _playbookNote!.isNotEmpty) ...[
             const SizedBox(height: 10),

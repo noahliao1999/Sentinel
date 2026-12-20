@@ -50,6 +50,7 @@ class _LimitUpPageState extends State<LimitUpPage> {
       padding: const EdgeInsets.all(24),
       child: LimitUpMarketView(
         baseUrl: _baseUrl,
+        store: widget.store,
         onStockTap: _openStockDetail,
         onTrackTap: _openTrackDetail,
         onPlaybookTap: _openPlaybookDetail,

@@ -79,6 +79,18 @@ class MarketRepository {
     return LimitUpPlaybookSnapshot.fromJson(_asMap(data));
   }
 
+  /// 预演规则验证：回看最近 window 个交易日，检验预演标签在次日的真实表现。
+  Future<LimitUpReviewSnapshot> limitUpReview(
+      {String? day, int window = 20, bool refresh = false}) async {
+    final data =
+        await _api.get('/api/v1/analysis/market/limitup-review', query: {
+      if (day != null) 'day': day,
+      'window': '$window',
+      if (refresh) 'refresh': 'true',
+    });
+    return LimitUpReviewSnapshot.fromJson(_asMap(data));
+  }
+
   /// 个股详情：近期真实日线 + 统计 + 次日涨停经验概率。
   Future<StockDetail> stockDetail(String code,
       {String? day, int lookback = 420, int bars = 30}) async {
@@ -2205,6 +2217,8 @@ class PlaybookPlan {
     required this.setupLabel,
     required this.bias,
     required this.biasLabel,
+    this.maxPositionPct = 0,
+    this.maxPositionText = '',
     required this.score,
     required this.summary,
     required this.auction,
@@ -2240,6 +2254,12 @@ class PlaybookPlan {
   /// focus 重点 / watch 观察 / avoid 回避
   final String bias;
   final String biasLabel;
+
+  /// 该股建议仓位上限（占总资产百分比，如 20 表示 2 成）；0 表示回避不建仓。
+  final double maxPositionPct;
+
+  /// 仓位上限文案（如「≤2成」），与 maxPositionPct 同源。
+  final String maxPositionText;
   final int score;
   final String summary;
   final PlaybookAuction auction;
@@ -2276,6 +2296,12 @@ class PlaybookPlan {
         setupLabel: json['setup_label']?.toString() ?? '',
         bias: json['bias']?.toString() ?? 'watch',
         biasLabel: json['bias_label']?.toString() ?? '',
+        maxPositionPct: json['max_position_pct'] != null
+            ? asDouble(json['max_position_pct'])
+            : (json['bias'] == 'avoid'
+                ? 0.0
+                : (json['bias'] == 'focus' ? 20.0 : 10.0)),
+        maxPositionText: json['max_position_text']?.toString() ?? '',
         score: asInt(json['score']),
         summary: json['summary']?.toString() ?? '',
         auction: PlaybookAuction.fromJson(_playbookMap(json['auction'])),
@@ -2338,5 +2364,217 @@ class LimitUpPlaybookSnapshot {
       if (p.code == c) return p;
     }
     return null;
+  }
+}
+
+// ---------------- 预演规则验证 ----------------
+
+/// 一组样本的次日表现统计：均价/中位数、开盘、收红率、晋级率、炸板率、跌停/大跌率。
+class ReviewStats {
+  ReviewStats({
+    required this.total,
+    required this.quoted,
+    required this.avgPct,
+    required this.medianPct,
+    required this.avgOpenPct,
+    required this.redRate,
+    required this.promotionRate,
+    required this.brokenRate,
+    required this.limitDownRate,
+    required this.bigDropRate,
+  });
+
+  final int total;
+  final int quoted;
+  final double? avgPct;
+  final double? medianPct;
+  final double? avgOpenPct;
+  final double redRate;
+  final double promotionRate;
+  final double brokenRate;
+  final double limitDownRate;
+  final double bigDropRate;
+
+  factory ReviewStats.fromJson(Map<String, dynamic> json) => ReviewStats(
+        total: asInt(json['total']),
+        quoted: asInt(json['quoted']),
+        avgPct: _nullableDouble(json['avg_pct']),
+        medianPct: _nullableDouble(json['median_pct']),
+        avgOpenPct: _nullableDouble(json['avg_open_pct']),
+        redRate: asDouble(json['red_rate']),
+        promotionRate: asDouble(json['promotion_rate']),
+        brokenRate: asDouble(json['broken_rate']),
+        limitDownRate: asDouble(json['limit_down_rate']),
+        bigDropRate: asDouble(json['big_drop_rate']),
+      );
+}
+
+/// 某个标签分组的胜率统计。
+class ReviewGroup {
+  ReviewGroup({required this.key, required this.label, required this.stats});
+
+  final String key;
+  final String label;
+  final ReviewStats stats;
+
+  factory ReviewGroup.fromJson(Map<String, dynamic> json) => ReviewGroup(
+        key: json['key']?.toString() ?? '',
+        label: json['label']?.toString() ?? '',
+        stats: ReviewStats.fromJson(_playbookMap(json)),
+      );
+}
+
+/// 一个验证维度（优先级 / 定位标签 / 封板强度 / 连板梯队 / 市场温度）及其分组。
+class ReviewDimension {
+  ReviewDimension({
+    required this.key,
+    required this.label,
+    required this.desc,
+    required this.groups,
+  });
+
+  final String key;
+  final String label;
+  final String desc;
+  final List<ReviewGroup> groups;
+
+  factory ReviewDimension.fromJson(Map<String, dynamic> json) => ReviewDimension(
+        key: json['key']?.toString() ?? '',
+        label: json['label']?.toString() ?? '',
+        desc: json['desc']?.toString() ?? '',
+        groups: _playbookMaps(json['groups']).map(ReviewGroup.fromJson).toList(),
+      );
+}
+
+/// 验证区间内某一交易日的整体与分优先级表现。
+class ReviewDaily {
+  ReviewDaily({
+    required this.date,
+    required this.nextDate,
+    required this.total,
+    required this.focusCount,
+    required this.watchCount,
+    required this.avoidCount,
+    required this.focusAvgPct,
+    required this.watchAvgPct,
+    required this.avoidAvgPct,
+    required this.avgPct,
+    required this.promotionRate,
+  });
+
+  final String date;
+  final String nextDate;
+  final int total;
+  final int focusCount;
+  final int watchCount;
+  final int avoidCount;
+  final double? focusAvgPct;
+  final double? watchAvgPct;
+  final double? avoidAvgPct;
+  final double? avgPct;
+  final double promotionRate;
+
+  factory ReviewDaily.fromJson(Map<String, dynamic> json) => ReviewDaily(
+        date: dateLabel(json['date']),
+        nextDate: dateLabel(json['next_date']),
+        total: asInt(json['total']),
+        focusCount: asInt(json['focus_count']),
+        watchCount: asInt(json['watch_count']),
+        avoidCount: asInt(json['avoid_count']),
+        focusAvgPct: _nullableDouble(json['focus_avg_pct']),
+        watchAvgPct: _nullableDouble(json['watch_avg_pct']),
+        avoidAvgPct: _nullableDouble(json['avoid_avg_pct']),
+        avgPct: _nullableDouble(json['avg_pct']),
+        promotionRate: asDouble(json['promotion_rate']),
+      );
+}
+
+/// 重点/回避区分度结论。
+class ReviewSummary {
+  ReviewSummary({
+    required this.verdictKey,
+    required this.verdict,
+    required this.spreadPct,
+    required this.focusAvgPct,
+    required this.avoidAvgPct,
+    required this.focusPromotionRate,
+    required this.avoidPromotionRate,
+    required this.focusTotal,
+    required this.avoidTotal,
+  });
+
+  /// good / mild / flat / inverted / insufficient
+  final String verdictKey;
+  final String verdict;
+  final double? spreadPct;
+  final double? focusAvgPct;
+  final double? avoidAvgPct;
+  final double? focusPromotionRate;
+  final double? avoidPromotionRate;
+  final int focusTotal;
+  final int avoidTotal;
+
+  factory ReviewSummary.fromJson(Map<String, dynamic> json) => ReviewSummary(
+        verdictKey: json['verdict_key']?.toString() ?? 'insufficient',
+        verdict: json['verdict']?.toString() ?? '',
+        spreadPct: _nullableDouble(json['spread_pct']),
+        focusAvgPct: _nullableDouble(json['focus_avg_pct']),
+        avoidAvgPct: _nullableDouble(json['avoid_avg_pct']),
+        focusPromotionRate: _nullableDouble(json['focus_promotion_rate']),
+        avoidPromotionRate: _nullableDouble(json['avoid_promotion_rate']),
+        focusTotal: asInt(json['focus_total']),
+        avoidTotal: asInt(json['avoid_total']),
+      );
+}
+
+/// 预演规则验证快照：总体 + 分维度分组 + 逐日序列 + 结论。
+class LimitUpReviewSnapshot {
+  LimitUpReviewSnapshot({
+    required this.available,
+    required this.date,
+    required this.window,
+    required this.start,
+    required this.end,
+    required this.days,
+    required this.stockDays,
+    required this.overall,
+    required this.dimensions,
+    required this.summary,
+    required this.daily,
+    required this.note,
+  });
+
+  final bool available;
+  final String date;
+  final int window;
+  final String start;
+  final String end;
+  final int days;
+  final int stockDays;
+  final ReviewStats? overall;
+  final List<ReviewDimension> dimensions;
+  final ReviewSummary? summary;
+  final List<ReviewDaily> daily;
+  final String note;
+
+  factory LimitUpReviewSnapshot.fromJson(Map<String, dynamic> json) {
+    final overallJson = _playbookMap(json['overall']);
+    final summaryJson = _playbookMap(json['summary']);
+    return LimitUpReviewSnapshot(
+      available: json['available'] == true,
+      date: dateLabel(json['date']),
+      window: asInt(json['window'], 20),
+      start: dateLabel(json['start']),
+      end: dateLabel(json['end']),
+      days: asInt(json['days']),
+      stockDays: asInt(json['stock_days']),
+      overall: overallJson.isEmpty ? null : ReviewStats.fromJson(overallJson),
+      dimensions: _playbookMaps(json['dimensions'])
+          .map(ReviewDimension.fromJson)
+          .toList(),
+      summary: summaryJson.isEmpty ? null : ReviewSummary.fromJson(summaryJson),
+      daily: _playbookMaps(json['daily']).map(ReviewDaily.fromJson).toList(),
+      note: json['note']?.toString() ?? '',
+    );
   }
 }

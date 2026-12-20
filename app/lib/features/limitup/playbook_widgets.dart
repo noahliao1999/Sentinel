@@ -225,6 +225,7 @@ class PlaybookPlanDetail extends StatelessWidget {
     this.nextLabel = '下一交易日',
     this.showName = true,
     this.onTapName,
+    this.onAddPosition,
     this.embedded = false,
   });
 
@@ -232,6 +233,9 @@ class PlaybookPlanDetail extends StatelessWidget {
   final String nextLabel;
   final bool showName;
   final VoidCallback? onTapName;
+
+  /// 按计划建仓回调：读取真实资金账户并按仓位上限/止损价预填弹窗。
+  final VoidCallback? onAddPosition;
 
   /// 嵌入已有卡片（如个股详情页 SectionCard）时去掉外层边框与内边距。
   final bool embedded;
@@ -245,6 +249,10 @@ class PlaybookPlanDetail extends StatelessWidget {
           _header(p),
           const SizedBox(height: 8),
           _summaryBox(p),
+          if (onAddPosition != null) ...[
+            const SizedBox(height: 8),
+            _addPositionRow(p),
+          ],
           const SizedBox(height: 12),
           _sectionTitle('竞价观察', '09:15–09:25（$nextLabel）'),
           const SizedBox(height: 6),
@@ -341,6 +349,39 @@ class PlaybookPlanDetail extends StatelessWidget {
                       : (prob >= 25 ? AppColors.warn : AppColors.info),
                 ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _addPositionRow(PlaybookPlan p) {
+    final cheng = p.maxPositionPct / 10;
+    final cap = p.maxPositionText.isNotEmpty
+        ? p.maxPositionText
+        : (p.maxPositionPct > 0
+            ? '${cheng == cheng.roundToDouble() ? cheng.toStringAsFixed(0) : cheng.toStringAsFixed(1)}成'
+            : '回避');
+    return Row(
+      children: [
+        OutlinedButton.icon(
+          onPressed: onAddPosition,
+          icon: const Icon(Icons.add_task_rounded, size: 15),
+          label: Text('按计划建仓（$cap）'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.primary,
+            side: BorderSide(color: AppColors.primary.withValues(alpha: 0.5)),
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            textStyle:
+                const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(width: 8),
+        const Expanded(
+          child: Text(
+            '读取资金管理真实账户，按仓位上限算股数并带入止损价',
+            style: TextStyle(fontSize: 11, color: AppColors.muted),
           ),
         ),
       ],

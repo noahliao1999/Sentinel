@@ -33,6 +33,7 @@ class _SentinelAppState extends State<SentinelApp> {
   int _index = 0;
   SettingsTab _settingsTab = SettingsTab.service;
   int _settingsEpoch = 0;
+  int _fundsEpoch = 0;
 
   @override
   void initState() {
@@ -98,7 +99,11 @@ class _SentinelAppState extends State<SentinelApp> {
           children: [
             NavigationRail(
               selectedIndex: _index,
-              onDestinationSelected: (value) => setState(() => _index = value),
+              onDestinationSelected: (value) => setState(() {
+                // 每次切到资金管理都重新读取本地账户，确保打板页写入的计划持仓立即出现
+                if (value == 4 && _index != 4) _fundsEpoch++;
+                _index = value;
+              }),
               labelType: NavigationRailLabelType.all,
               groupAlignment: -0.85,
               minWidth: 104,
@@ -198,7 +203,10 @@ class _SentinelAppState extends State<SentinelApp> {
                   LeadersPage(store: widget.store),
                   LimitUpPage(store: widget.store),
                   MacroPage(store: widget.store),
-                  FundsPage(store: widget.store),
+                  FundsPage(
+                    key: ValueKey('funds-$_fundsEpoch'),
+                    store: widget.store,
+                  ),
                   SettingsPage(
                     key: ValueKey('settings-$baseUrl-$_settingsEpoch'),
                     baseUrl: baseUrl,

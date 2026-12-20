@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:app/core/api_client.dart';
 import 'package:app/core/app_theme.dart';
+import 'package:app/core/local_store.dart';
 import 'package:app/features/analysis/market_repository.dart';
+import 'package:app/features/funds/funds_models.dart';
+import 'package:app/features/funds/funds_store.dart';
 import 'package:app/features/limitup/limitup_market_view.dart';
 
 class _FakeMarketRepo extends MarketRepository {
@@ -32,6 +36,12 @@ class _FakeMarketRepo extends MarketRepository {
   Future<LimitUpPlaybookSnapshot> limitUpPlaybook(
       {String? day, String? code, bool refresh = false}) async {
     return LimitUpPlaybookSnapshot.fromJson(playbookSnapshotJson);
+  }
+
+  @override
+  Future<LimitUpReviewSnapshot> limitUpReview(
+      {String? day, int window = 20, bool refresh = false}) async {
+    return LimitUpReviewSnapshot.fromJson(reviewSnapshotJson);
   }
 }
 
@@ -70,6 +80,9 @@ Map<String, dynamic> _planJson({
       'setup_label': setupLabel,
       'bias': bias,
       'bias_label': biasLabel,
+      'max_position_pct': bias == 'avoid' ? 0 : (bias == 'focus' ? 20 : 10),
+      'max_position_text':
+          bias == 'avoid' ? '0成（只观察）' : (bias == 'focus' ? '≤2成' : '≤1成'),
       'score': 5,
       'summary': '$setupLabel·$biasLabel跟踪：竞价 ≥ +7.0% 且量能达标可等回封确认',
       'auction': {
@@ -251,6 +264,114 @@ final playbookSnapshotJson = {
   ],
 };
 
+final reviewSnapshotJson = {
+  'available': true,
+  'date': '2026-12-18',
+  'window': 20,
+  'start': '2026-11-20',
+  'end': '2026-12-17',
+  'days': 20,
+  'stock_days': 1855,
+  'overall': {
+    'total': 1855,
+    'quoted': 1852,
+    'avg_pct': 3.36,
+    'median_pct': 3.39,
+    'avg_open_pct': 2.42,
+    'red_rate': 66.7,
+    'promotion_rate': 23.5,
+    'broken_rate': 8.7,
+    'limit_down_rate': 2.2,
+    'big_drop_rate': 10.4,
+  },
+  'summary': {
+    'verdict_key': 'mild',
+    'verdict':
+        '近 20 个交易日：重点组次日平均 +3.52%（351 条，晋级率 31.3%），回避组 +2.85%（262 条，晋级率 27.1%），差值 +0.67 个百分点。有一定区分度，但仍需结合个股定位与竞价确认。',
+    'spread_pct': 0.67,
+    'focus_avg_pct': 3.52,
+    'avoid_avg_pct': 2.85,
+    'focus_promotion_rate': 31.3,
+    'avoid_promotion_rate': 27.1,
+    'focus_total': 351,
+    'avoid_total': 262,
+  },
+  'dimensions': [
+    {
+      'key': 'bias',
+      'label': '优先级',
+      'desc': '预演给出的重点 / 观察 / 回避，重点组应显著跑赢回避组',
+      'groups': [
+        {
+          'key': 'focus',
+          'label': '重点',
+          'total': 351,
+          'quoted': 351,
+          'avg_pct': 3.52,
+          'median_pct': 3.33,
+          'avg_open_pct': 3.65,
+          'red_rate': 69.0,
+          'promotion_rate': 31.3,
+          'broken_rate': 12.3,
+          'limit_down_rate': 1.4,
+          'big_drop_rate': 6.8,
+        },
+        {
+          'key': 'watch',
+          'label': '观察',
+          'total': 1242,
+          'quoted': 1242,
+          'avg_pct': 3.42,
+          'median_pct': 3.5,
+          'avg_open_pct': 2.25,
+          'red_rate': 66.4,
+          'promotion_rate': 20.5,
+          'broken_rate': 7.6,
+          'limit_down_rate': 2.3,
+          'big_drop_rate': 11.6,
+        },
+        {
+          'key': 'avoid',
+          'label': '回避',
+          'total': 262,
+          'quoted': 262,
+          'avg_pct': 2.85,
+          'median_pct': 3.03,
+          'avg_open_pct': 1.54,
+          'red_rate': 65.3,
+          'promotion_rate': 27.1,
+          'broken_rate': 9.5,
+          'limit_down_rate': 2.7,
+          'big_drop_rate': 9.2,
+        },
+      ],
+    },
+    {
+      'key': 'setup',
+      'label': '定位标签',
+      'desc': '按连板高度、一字形态与封板强度划分的定位',
+      'groups': [
+        {
+          'key': 'first_board',
+          'label': '首板',
+          'total': 1401,
+          'quoted': 1401,
+          'avg_pct': 3.58,
+          'median_pct': 3.75,
+          'avg_open_pct': 2.34,
+          'red_rate': 68.0,
+          'promotion_rate': 22.3,
+          'broken_rate': 7.7,
+          'limit_down_rate': 2.1,
+          'big_drop_rate': 10.3,
+        },
+      ],
+    },
+  ],
+  'daily': [],
+  'note': '验证口径：对验证区间每个交易日的涨停股按预演计划同一套规则打标签，再看下一交易日真实表现。',
+};
+
 final trackSnapshotJson = {
   'available': true,
   'date': '2026-12-18',
@@ -416,6 +537,7 @@ Widget _app({
   void Function(dynamic, String)? onStockTap,
   void Function(dynamic, String)? onTrackTap,
   void Function(String, String, String)? onPlaybookTap,
+  LocalStore? store,
 }) =>
     MaterialApp(
       theme: AppTheme.dark,
@@ -425,6 +547,7 @@ Widget _app({
           child: LimitUpMarketView(
             baseUrl: 'http://127.0.0.1:1',
             repository: _FakeMarketRepo(),
+            store: store,
             onStockTap: onStockTap == null
                 ? null
                 : (item, day) => onStockTap(item, day),
@@ -733,7 +856,25 @@ void main() {
     expect(find.text('风控提示'), findsOneWidget);
     expect(find.textContaining('一字板次日多高开'), findsOneWidget);
 
+    // 预演规则验证面板：结论 + 维度表 + 切换维度
+    expect(find.text('预演规则验证'), findsOneWidget);
+    expect(find.text('2026-11-20 ~ 2026-12-17 · 近 20 个交易日 · 1855 条涨停样本'), findsOneWidget);
+    expect(find.text('有一定区分度'), findsOneWidget);
+    expect(find.textContaining('重点组次日平均 +3.52%'), findsOneWidget);
+    expect(find.text('次日均涨'), findsOneWidget);
+    expect(find.text('晋级率'), findsOneWidget);
+    expect(find.text('+3.52%'), findsWidgets);
+    expect(find.text('全样本基准：次日平均 +3.36% · 中位 +3.39% · 收红 66.7% · 晋级 23.5%'),
+        findsOneWidget);
+    await tester.ensureVisible(find.text('定位标签'));
+    await tester.tap(find.text('定位标签'));
+    await tester.pumpAndSettle();
+    expect(find.text('+3.58%'), findsOneWidget);
+    await tester.tap(find.text('优先级'));
+    await tester.pumpAndSettle();
+
     // 切到「观察」：详情切换为汇源通信，无样本时降级提示
+    await tester.ensureVisible(find.text('观察 1'));
     await tester.tap(find.text('观察 1'));
     await tester.pumpAndSettle();
     expect(find.text('汇源通信'), findsWidgets);
@@ -749,6 +890,7 @@ void main() {
     expect(tappedName, '汇源通信');
 
     // 切到「回避」
+    await tester.ensureVisible(find.text('回避 1'));
     await tester.tap(find.text('回避 1'));
     await tester.pumpAndSettle();
     expect(find.text('弱封示例'), findsWidgets);
@@ -767,5 +909,99 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('竞价观察'), findsOneWidget);
     expect(find.text('情景预演'), findsOneWidget);
+  });
+
+  testWidgets('按计划建仓：读取真实账户按仓位上限算股数并带入止损价', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final local = await LocalStore.create();
+    final funds = FundStore(local);
+    await funds.load();
+    await funds.updateAccount(initialCash: 100000, cash: 100000);
+
+    await tester.pumpWidget(_app(store: local));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('明日预演'));
+    await tester.pumpAndSettle();
+
+    // 重点股本预演仓位上限 ≤2 成，按钮在预案卡上
+    await tester.ensureVisible(find.text('按计划建仓（≤2成）'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('按计划建仓（≤2成）'));
+    await tester.pumpAndSettle();
+
+    // 弹窗读取真实账户：总资产 10 万 × 2 成 = 2 万预算，13.46 元 → 1400 股
+    expect(find.text('按计划建仓 · 国光电器'), findsOneWidget);
+    expect(find.textContaining('真实账户：总资产 ¥100000.00'), findsOneWidget);
+    expect(find.textContaining('计划预算 ¥20000.00（总资产 × 2 成'), findsOneWidget);
+    expect(find.textContaining('按参考价可买 1,400 股'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '13.46'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '1400'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '12.79'), findsOneWidget);
+    expect(find.textContaining('预计占用 ¥18844.00（占总资产 18.8%）'), findsOneWidget);
+
+    await tester.tap(find.text('写入持仓'));
+    await tester.pumpAndSettle();
+
+    final check = FundStore(local);
+    await check.load();
+    final pos = check.account.positions.single;
+    expect(pos.code, '002045');
+    expect(pos.name, '国光电器');
+    expect(pos.shares, 1400);
+    expect(pos.costPrice, 13.46);
+    expect(pos.lastPrice, 13.46);
+    expect(pos.stopPrice, 12.79);
+    expect(find.textContaining('已写入持仓：国光电器 1,400 股'), findsOneWidget);
+  });
+
+  testWidgets('按计划建仓：回避标的不允许写入，已有持仓提示覆盖', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final local = await LocalStore.create();
+    final funds = FundStore(local);
+    await funds.load();
+    await funds.updateAccount(initialCash: 100000, cash: 100000);
+
+    await tester.pumpWidget(_app(store: local));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('明日预演'));
+    await tester.pumpAndSettle();
+
+    // 切到回避标的
+    await tester.ensureVisible(find.text('回避 1'));
+    await tester.tap(find.text('回避 1'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('按计划建仓（0成（只观察））'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('按计划建仓（0成（只观察））'));
+    await tester.pumpAndSettle();
+    expect(find.text('按计划建仓 · 弱封示例'), findsOneWidget);
+    expect(find.textContaining('该股预演为「回避」，计划仓位 0 成'), findsOneWidget);
+    final btn = tester.widget<FilledButton>(find.widgetWithText(FilledButton, '写入持仓'));
+    expect(btn.onPressed, isNull);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('按计划建仓 · 弱封示例'), findsNothing);
+
+    // 重点股已有持仓时弹窗提示将覆盖
+    await funds.addPosition(Position(
+      code: '002045',
+      name: '国光电器',
+      shares: 300,
+      costPrice: 12.5,
+      lastPrice: 13.0,
+      stopPrice: 12.0,
+    ));
+    await tester.ensureVisible(find.text('重点 1'));
+    await tester.tap(find.text('重点 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('按计划建仓（≤2成）'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('该股已有持仓：300 股 · 成本 12.50 · 止损 12.00'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
   });
 }

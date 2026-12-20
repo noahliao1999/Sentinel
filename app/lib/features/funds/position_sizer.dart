@@ -85,6 +85,68 @@ PositionPlan planPosition({
   );
 }
 
+/// 按仓位上限的一键建仓规划结果（A 股 100 股整数倍，不含手续费）。
+class CapPositionPlan {
+  const CapPositionPlan({
+    required this.budget,
+    required this.shares,
+    required this.value,
+    required this.positionPct,
+    required this.cappedByCash,
+  });
+
+  /// 计划预算：总资产 × 仓位上限%，但不超过可用现金。
+  final double budget;
+
+  /// 可买股数（100 股整数倍）。
+  final int shares;
+
+  /// 预计占用资金（股数 × 买入参考价）。
+  final double value;
+
+  /// 占用资金占总资产比例（%）。
+  final double positionPct;
+
+  /// 预算是否被可用现金截断（可用资金少于仓位上限对应金额）。
+  final bool cappedByCash;
+}
+
+/// 按「计划仓位上限（总资产占比）」与真实账户可用现金计算可买股数：
+/// 预算 = min(总资产 × capPct%, 可用现金)，股数向下取整到 100 股整数倍。
+CapPositionPlan planByCap({
+  required double totalAssets,
+  required double cash,
+  required double capPct,
+  required double price,
+  int lotSize = 100,
+}) {
+  if (totalAssets <= 0 ||
+      cash <= 0 ||
+      capPct <= 0 ||
+      price <= 0 ||
+      lotSize <= 0) {
+    return const CapPositionPlan(
+      budget: 0,
+      shares: 0,
+      value: 0,
+      positionPct: 0,
+      cappedByCash: false,
+    );
+  }
+  final byCap = totalAssets * capPct / 100;
+  final cappedByCash = byCap > cash;
+  final budget = cappedByCash ? cash : byCap;
+  final shares = (budget / price / lotSize).floor() * lotSize;
+  final value = shares * price;
+  return CapPositionPlan(
+    budget: budget,
+    shares: shares,
+    value: value,
+    positionPct: totalAssets > 0 ? value / totalAssets * 100 : 0,
+    cappedByCash: cappedByCash,
+  );
+}
+
 /// 资金页内嵌的仓位/风险计算器：输入总资金、单笔风险、止损幅度、买入价，
 /// 实时给出可买股数、最大亏损与仓位占比。
 class PositionSizerCard extends StatefulWidget {

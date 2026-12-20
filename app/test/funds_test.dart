@@ -263,4 +263,32 @@ void main() {
     expect(positionPriceAlerts(none, 5.0), isEmpty);
     expect(positionPriceAlerts(p, 0), isEmpty);
   });
+
+  test('按预演仓位上限与真实可用现金计算可买股数', () {
+    final p = planByCap(
+        totalAssets: 100000, cash: 100000, capPct: 20, price: 13.46);
+    expect(p.budget, 20000);
+    expect(p.shares, 1400);
+    expect(p.value, closeTo(18844, 0.001));
+    expect(p.positionPct, closeTo(18.844, 0.001));
+    expect(p.cappedByCash, isFalse);
+    // 可用现金不足时按现金截断
+    final q = planByCap(totalAssets: 100000, cash: 5000, capPct: 20, price: 10);
+    expect(q.cappedByCash, isTrue);
+    expect(q.budget, 5000);
+    expect(q.shares, 500);
+    // 回避（0 成）/ 价格缺失 / 不足 100 股 → 0 股
+    expect(
+        planByCap(totalAssets: 100000, cash: 100000, capPct: 0, price: 10)
+            .shares,
+        0);
+    expect(
+        planByCap(totalAssets: 100000, cash: 100000, capPct: 20, price: 0)
+            .shares,
+        0);
+    expect(
+        planByCap(totalAssets: 100000, cash: 1000, capPct: 20, price: 50)
+            .shares,
+        0);
+  });
 }

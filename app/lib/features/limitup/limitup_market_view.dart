@@ -1,13 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
 import '../../core/format.dart';
+import '../../core/local_store.dart';
 import '../../core/ui.dart';
 import '../analysis/market_repository.dart';
 import '../analysis/market_widgets.dart';
 import 'limit_pool_logic.dart';
+import 'playbook_position_sheet.dart';
 import 'playbook_widgets.dart';
+import 'playbook_review_panel.dart';
 
 /// 打板真实数据视图：页面从上到下只保留
 /// ① 右上角极简日期按钮（点击选交易日，选中即自动取数）+ 数据来源角标
@@ -19,12 +24,16 @@ class LimitUpMarketView extends StatefulWidget {
     super.key,
     required this.baseUrl,
     this.repository,
+    this.store,
     this.onStockTap,
     this.onTrackTap,
     this.onPlaybookTap,
   });
 
   final String baseUrl;
+
+  /// 本地存储（预演计划一键建仓时读写资金管理账户）；为空时自动创建。
+  final LocalStore? store;
 
   /// 测试时可注入假的仓库，避免真实网络请求。
   final MarketRepository? repository;
@@ -59,6 +68,10 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
   String? _playbookDay;
   String _planFilter = 'all';
   String _planCode = '';
+  LimitUpReviewSnapshot? _review;
+  String? _reviewDay;
+  bool _reviewLoading = false;
+  String? _reviewError;
 
   int _pool = 0;
   String _filterId = 'all';
@@ -169,6 +182,36 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     }
   }
 
+  /// 预演规则验证：最近 20 个交易日各标签的次日真实表现（与预演并行加载）。
+  Future<void> _fetchReview({bool force = false}) async {
+    if (selectedDay == null) return;
+    if (!force && _review != null && _reviewDay == selectedDay) return;
+    if (!force && _reviewLoading && _reviewDay == selectedDay) return;
+    final day = selectedDay;
+    if (mounted) {
+      setState(() {
+        _reviewLoading = true;
+        _reviewError = null;
+        _reviewDay = day;
+      });
+    }
+    try {
+      final r = await repo.limitUpReview(day: day, window: 20);
+      if (!mounted) return;
+      setState(() {
+        _review = r;
+        _reviewDay = day;
+        _reviewLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _reviewError = e.toString();
+        _reviewLoading = false;
+      });
+    }
+  }
+
   Future<void> _fetchPlaybook({bool force = false}) async {
     if (selectedDay == null) {
       setResult(note: null, error: null);
@@ -181,6 +224,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         error = null;
       });
     }
+    // 规则验证与预演计划并行计算，不阻塞主视图
+    unawaited(_fetchReview(force: force));
     try {
       final p = await repo.limitUpPlaybook(day: selectedDay);
       if (!mounted) return;
@@ -217,6 +262,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       _fetchTrack();
     } else if (m == 2) {
       _fetchPlaybook();
+      _fetchReview();
     } else if (_snapshot == null || _poolDay != selectedDay) {
       _fetch();
     }
@@ -1277,6 +1323,13 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     cb(p.tsCode.isNotEmpty ? p.tsCode : p.code, day, p.displayName);
   }
 
+  /// 按计划建仓：读取真实账户，按仓位上限算股数，带入预演止损价。
+  Future<void> _openAddPosition(PlaybookPlan p) async {
+    final day = _playbookDay ?? selectedDay ?? '';
+    await showPlaybookPositionSheet(context,
+        plan: p, date: day, store: widget.store);
+  }
+
   List<PlaybookPlan> _filterPlans(List<PlaybookPlan> all) {
     var list = all
         .where((p) => _planFilter == 'all' || p.bias == _planFilter)
@@ -1343,6 +1396,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
               onTapName: widget.onPlaybookTap == null
                   ? null
                   : () => _openPlanDetail(selected),
+              onAddPosition: () => _openAddPosition(selected),
             );
             if (wide) {
               return SizedBox(
@@ -1368,6 +1422,12 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
               ],
             );
           }),
+        const SizedBox(height: 12),
+        PlaybookReviewPanel(
+          review: _reviewDay == selectedDay ? _review : null,
+          loading: _reviewLoading,
+          error: _reviewError,
+        ),
         const SizedBox(height: 8),
         Text(
           pb.note,
