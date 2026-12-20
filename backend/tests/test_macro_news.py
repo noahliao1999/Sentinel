@@ -63,18 +63,23 @@ def test_macro_indices_and_degraded_funds(monkeypatch):
     assert out["funds"]["margin"]["available"] is False
 
 
-def test_macro_api_assembles_four_dimensions(monkeypatch):
+def test_macro_api_assembles_five_dimensions(monkeypatch):
     snap = {
         "date": "2026-12-18",
         "indices": {"available": True, "indices": [], "volume": {}},
         "funds": {"available": False, "main_flow": None,
                   "northbound": {"available": False, "note": "x"},
                   "margin": {"available": False, "note": "y"}},
+        "overseas": {"available": True, "indices": [{"名称": "美元指数", "收盘": 106.44, "涨跌幅%": 0.36}],
+                     "treasury": {"available": True, "yields": []}, "note": "n"},
     }
     fake_news = {"available": True, "items": [{"time": "2026-12-18", "title": "t",
                                                 "summary": "s", "source": "m"}], "note": "n"}
+    fake_fed = {"available": True, "items": [], "latest_event": {"stance": "加息", "title": "t", "time": "x"},
+                "note": "n"}
     monkeypatch.setattr(analysis_api.market_macro, "macro_snapshot", lambda d: snap)
     monkeypatch.setattr(analysis_api.news_service, "macro_news", lambda d: fake_news)
+    monkeypatch.setattr(analysis_api.news_service, "fed_news", lambda d: fake_fed)
     monkeypatch.setattr(analysis_api, "_sentiment_cached",
                         lambda d, r, m: {"limit_up": 60, "regime": "on", "regime_note": "n"})
     r = client.get("/api/v1/analysis/market/macro", params={"day": "2026-12-18"})
@@ -84,4 +89,59 @@ def test_macro_api_assembles_four_dimensions(monkeypatch):
     assert d["dimensions"]["资金流向"] is False
     assert d["dimensions"]["情绪结构"] is True
     assert d["dimensions"]["消息与政策"] is True
+    assert d["dimensions"]["海外与美联储"] is True
     assert d["emotion"]["涨停家数"] == 60
+    assert d["overseas"]["indices"][0]["名称"] == "美元指数"
+    assert d["fed_news"]["latest_event"]["stance"] == "加息"
+
+
+def test_overseas_treasury_yields_and_change_bp(monkeypatch):
+    def fake_get(url, params, **k):
+        class R:
+            def raise_for_status(self): pass
+            def json(self):
+                if "datacenter" in url:
+                    return {"result": {"data": [
+                        {"SOLAR_DATE": "2026-12-19 00:00:00", "EMG00001306": 9.9},  # 未来行应被过滤
+                        {"SOLAR_DATE": "2026-12-18 00:00:00", "EMG00001306": 4.81,
+                         "EMG00001308": 4.82, "EMG00001310": 4.98, "EMG00001312": 5.37,
+                         "EMG01339436": 0.17, "EMM00166466": 1.51},
+                        {"SOLAR_DATE": "2026-12-17 00:00:00", "EMG00001306": 4.70,
+                         "EMG00001308": 4.74, "EMG00001310": 4.99, "EMG00001312": 5.38,
+                         "EMG01339436": 0.18, "EMM00166466": 1.49},
+                    ]}}
+                return {"data": {"klines": [
+                    "2026-12-17,100,100,101,99,0,0",
+                    "2026-12-18,100,102,103,99,0,0",
+                ]}}
+        return R()
+    monkeypatch.setattr(market_macro.httpx, "get", fake_get)
+    out = market_macro.overseas_snapshot("2026-12-18")
+    assert out["available"]
+    assert [i["名称"] for i in out["indices"]] == ["美元指数", "恒生指数", "道琼斯", "标普500", "纳斯达克"]
+    assert out["indices"][0]["涨跌幅%"] == 2.0
+    t = out["treasury"]
+    assert t["available"] and t["date"] == "2026-12-18"
+    y = {i["期限"]: i for i in t["yields"]}
+    assert y["美债2年"]["收益率%"] == 4.81 and y["美债2年"]["变动bp"] == 11.0
+    assert y["美债10年"]["变动bp"] == -1.0
+    assert t["spread_10y_2y"] == 0.17
+    assert t["cn_us_10y_spread"] == -3.47
+
+
+def test_fed_news_filters_future_and_irrelevant(monkeypatch):
+    rows = [
+        {"time": "2026-12-18 22:45:00", "title": "多位美联储官员预计明年将继续加息",
+         "content": "a", "mediaName": "财联社", "url": "u1"},
+        {"time": "2026-12-18 23:00:00", "title": "中青旅纪检背景总裁履新",
+         "content": "b", "mediaName": "x", "url": "u2"},
+        {"time": "2026-12-19 08:00:00", "title": "美联储重磅降息",
+         "content": "c", "mediaName": "x", "url": "u3"},
+    ]
+    monkeypatch.setattr(news_service, "_search", lambda *a, **k: rows)
+    news_service.fed_news.cache_clear()
+    out = news_service.fed_news("2026-12-18")
+    assert out["available"] and len(out["items"]) == 1
+    assert "美联储" in out["items"][0]["title"]
+    assert out["latest_event"]["stance"] == "加息"
+

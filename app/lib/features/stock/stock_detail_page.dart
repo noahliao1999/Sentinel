@@ -839,6 +839,96 @@ class _MacroCardState extends State<_MacroCard> {
 
   String _pct(double? v) => v == null ? '—' : signedPct(v);
 
+  String _bp(double? v) {
+    if (v == null) return '—';
+    final sign = v > 0 ? '+' : '';
+    return '$sign${v.toStringAsFixed(1)}bp';
+  }
+
+  Widget _overseas(MacroSnapshot s) {
+    final o = s.overseas;
+    final t = o.treasury;
+    final fed = s.fedNews;
+    if (!o.available && o.indices.isEmpty && fed.items.isEmpty) {
+      return Text(o.note.isEmpty ? '海外数据暂不可用' : o.note,
+          style: const TextStyle(fontSize: 11, color: AppColors.muted));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (o.indices.isNotEmpty)
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: o.indices
+                .map((i) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceAlt,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(i.name,
+                              style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+                          const SizedBox(height: 2),
+                          Text(_pct(i.pct),
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: _pctColor(i.pct))),
+                        ],
+                      ),
+                    ))
+                .toList(),
+          ),
+        if (t.available && t.yields.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            t.yields
+                .map((y) => '${y.term.replaceFirst('美债', '')} '
+                    '${y.yieldPct == null ? '—' : '${y.yieldPct!.toStringAsFixed(2)}%'}'
+                    ' ${_bp(y.changeBp)}')
+                .join(' · '),
+            style: const TextStyle(fontSize: 11, color: AppColors.inkSoft),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '10Y-2Y 利差 ${t.spread10y2y == null ? '—' : '${t.spread10y2y!.toStringAsFixed(2)}%'}'
+            ' · 中美10年利差 ${t.cnUs10ySpread == null ? '—' : '${t.cnUs10ySpread!.toStringAsFixed(2)}%'}',
+            style: const TextStyle(fontSize: 10, color: AppColors.muted),
+          ),
+        ] else if (t.note.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(t.note, style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+        ],
+        if (fed.event != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            '美联储动向（按标题识别）：${fed.event!.stance} · ${fed.event!.title}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 10, color: AppColors.warn),
+          ),
+        ],
+        if (fed.items.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          ...fed.items.take(3).map((n) => Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Text('· ${n.title}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 10, color: AppColors.inkSoft)),
+              )),
+        ] else if (fed.note.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(fed.note, style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+        ],
+      ],
+    );
+  }
+
   Widget _section(String title, Widget child) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Column(
@@ -990,6 +1080,7 @@ class _MacroCardState extends State<_MacroCard> {
         else if (s != null) ...[
           _section('指数与量能', _indices(s)),
           _section('资金流向', _funds(s)),
+          _section('海外与美联储', _overseas(s)),
           _section('情绪结构', _emotion(s)),
           _section('消息与政策', _news(s)),
           const SizedBox(height: 4),

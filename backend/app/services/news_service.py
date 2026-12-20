@@ -113,3 +113,50 @@ def macro_news(day_iso: str, limit: int = MAX_ITEMS) -> dict:
         "note": ("宏观政策与市场快讯标题，非实时行情；仅保留目标日及之前发布。"
                  if items else "目标日及之前未检索到宏观快讯（或资讯源暂不可用）"),
     }
+
+
+FED_KEYWORDS = ["美联储 加息 降息", "美联储 议息 利率决议", "美联储 鲍威尔 美元"]
+# 标题需命中以下关键词才保留，避免搜索匹配到正文导致的无关条目
+FED_TITLE_HINTS = ("美联储", "联储", "加息", "降息", "议息", "鲍威尔", "美债",
+                   "美元指数", "美股", "非农", "CPI", "通胀", "点阵图")
+
+
+def _fed_event(items: list[dict]) -> dict | None:
+    """从标题里识别最近一条美联储政策相关表述（非官方决议原文，仅作线索）。"""
+    for it in items:
+        t = it["title"]
+        if not any(k in t for k in ("美联储", "联储", "Fed")):
+            continue
+        if "加息" in t:
+            stance = "加息"
+        elif "降息" in t:
+            stance = "降息"
+        elif any(w in t for w in ("维持利率", "按兵不动", "维持不变")):
+            stance = "维持"
+        else:
+            continue
+        return {"stance": stance, "title": t, "time": it["time"]}
+    return None
+
+
+@lru_cache(maxsize=64)
+def fed_news(day_iso: str, limit: int = MAX_ITEMS) -> dict:
+    """美联储/海外宏观相关公开快讯，只含目标日及之前；附按标题识别的最近政策动向。"""
+    rows: list[dict] = []
+    for kw in FED_KEYWORDS:
+        try:
+            rows.extend(_search(kw, page_size=100))
+        except Exception:
+            continue
+    rows = [r for r in rows if any(h in r["title"] for h in FED_TITLE_HINTS)]
+    items = _within(rows, day_iso, limit)
+    event = _fed_event(_within(rows, day_iso, 40))
+    return {
+        "available": bool(items),
+        "source": "公开资讯·东方财富搜索",
+        "day": day_iso, "items": items,
+        "latest_event": event,
+        "note": ("美联储/海外宏观快讯标题，仅保留目标日及之前；最新动向由标题识别，"
+                 "需以官方决议为准。" if items else
+                 "目标日及之前未检索到美联储相关快讯（或资讯源暂不可用）"),
+    }

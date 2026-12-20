@@ -264,6 +264,8 @@ class MacroSnapshot {
     required this.news,
     required this.dimensions,
     required this.note,
+    required this.overseas,
+    required this.fedNews,
   });
 
   final String date;
@@ -273,6 +275,8 @@ class MacroSnapshot {
   final MacroNews news;
   final Map<String, bool> dimensions;
   final String note;
+  final MacroOverseas overseas;
+  final MacroFedNews fedNews;
 
   factory MacroSnapshot.fromJson(Map<String, dynamic> json) {
     final idx = json['indices'] is Map ? Map<String, dynamic>.from(json['indices']) : <String, dynamic>{};
@@ -280,6 +284,8 @@ class MacroSnapshot {
     final emo = json['emotion'] is Map ? Map<String, dynamic>.from(json['emotion']) : <String, dynamic>{};
     final news = json['news'] is Map ? Map<String, dynamic>.from(json['news']) : <String, dynamic>{};
     final dims = json['dimensions'] is Map ? Map<String, dynamic>.from(json['dimensions']) : <String, dynamic>{};
+    final ov = json['overseas'] is Map ? Map<String, dynamic>.from(json['overseas']) : <String, dynamic>{};
+    final fed = json['fed_news'] is Map ? Map<String, dynamic>.from(json['fed_news']) : <String, dynamic>{};
     return MacroSnapshot(
       date: json['date']?.toString() ?? '',
       indices: MacroIndices.fromJson(idx),
@@ -288,8 +294,114 @@ class MacroSnapshot {
       news: MacroNews.fromJson(news),
       dimensions: dims.map((k, v) => MapEntry(k.toString(), v == true)),
       note: json['note']?.toString() ?? '',
+      overseas: MacroOverseas.fromJson(ov),
+      fedNews: MacroFedNews.fromJson(fed),
     );
   }
+}
+
+/// 海外市场与美联储：美元指数/恒生/美股三大涨跌幅 + 美债收益率与日变动。
+class MacroOverseas {
+  MacroOverseas({
+    required this.available,
+    required this.indices,
+    required this.treasury,
+    required this.note,
+  });
+
+  final bool available;
+  final List<MacroIndexItem> indices;
+  final MacroTreasury treasury;
+  final String note;
+
+  factory MacroOverseas.fromJson(Map<String, dynamic> json) => MacroOverseas(
+        available: json['available'] == true,
+        indices: ((json['indices'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => MacroIndexItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        treasury: MacroTreasury.fromJson(
+            json['treasury'] is Map ? Map<String, dynamic>.from(json['treasury']) : <String, dynamic>{}),
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+class MacroTreasury {
+  MacroTreasury({
+    required this.available,
+    required this.yields,
+    required this.spread10y2y,
+    required this.cnUs10ySpread,
+    required this.note,
+  });
+
+  final bool available;
+  final List<MacroYield> yields;
+  final double? spread10y2y;
+  final double? cnUs10ySpread;
+  final String note;
+
+  factory MacroTreasury.fromJson(Map<String, dynamic> json) => MacroTreasury(
+        available: json['available'] == true,
+        yields: ((json['yields'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => MacroYield.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        spread10y2y: asDouble(json['spread_10y_2y']),
+        cnUs10ySpread: asDouble(json['cn_us_10y_spread']),
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+class MacroYield {
+  MacroYield({required this.term, required this.yieldPct, required this.changeBp});
+  final String term;
+  final double? yieldPct;
+  final double? changeBp;
+
+  factory MacroYield.fromJson(Map<String, dynamic> json) => MacroYield(
+        term: json['期限']?.toString() ?? '',
+        yieldPct: asDouble(json['收益率%']),
+        changeBp: asDouble(json['变动bp']),
+      );
+}
+
+/// 美联储与海外要闻；latest_event 为按新闻标题识别的最近政策动向。
+class MacroFedNews {
+  MacroFedNews({
+    required this.available,
+    required this.items,
+    required this.event,
+    required this.note,
+  });
+
+  final bool available;
+  final List<MacroNewsItem> items;
+  final MacroFedEvent? event;
+  final String note;
+
+  factory MacroFedNews.fromJson(Map<String, dynamic> json) => MacroFedNews(
+        available: json['available'] == true,
+        items: ((json['items'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => MacroNewsItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        event: json['latest_event'] is Map
+            ? MacroFedEvent.fromJson(Map<String, dynamic>.from(json['latest_event']))
+            : null,
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+class MacroFedEvent {
+  MacroFedEvent({required this.stance, required this.title, required this.time});
+  final String stance, title, time;
+
+  factory MacroFedEvent.fromJson(Map<String, dynamic> json) => MacroFedEvent(
+        stance: json['stance']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        time: json['time']?.toString() ?? '',
+      );
 }
 
 class MacroIndices {

@@ -26,24 +26,28 @@ router = APIRouter(prefix="/analysis/stock", tags=["个股详情"])
 SYSTEM_PROMPT = (
     "你是 A 股短线交易研究员。用户会提供一只股票某交易日的本地真实日线统计、"
     "次日涨停经验概率、资金/技术/情绪三维分数、按同状态历史样本计算的次日涨幅分布，"
-    "以及当日大盘宏观环境（指数与量能、资金流向、情绪结构）和该股/大盘的公开消息面。"
+    "以及当日大盘宏观环境（指数与量能、资金流向、情绪结构、海外市场与美债/美联储动态）"
+    "和该股/大盘/美联储的公开消息面。"
     "请严格基于给出的数据做研判，不要编造没有提供的数值；消息面只作辅助参考，"
     "注意其发布时间不得晚于目标日。输出简洁的中文 markdown，包含："
     "① 次日上涨/下跌的概率判断与依据（引用具体数值）；"
     "② 资金面、技术面、情绪面各自的关键信号；"
-    "③ 大盘环境对该股的影响（宏观与消息面）；④ 风险提示与次日盯盘触发条件。"
+    "③ 大盘环境对该股的影响（宏观、海外/美联储与消息面）；"
+    "④ 风险提示与次日盯盘触发条件。"
     "明确说明历史概率是经验频率而非预测、消息面未经核实，不构成投资建议。控制在 550 字以内。"
 )
 
 
 MACRO_SYSTEM_PROMPT = (
     "你是 A 股宏观策略研究员。用户会提供某交易日的大盘宏观快照（指数与量能、资金流向、"
-    "情绪结构）与该日及之前的公开消息面，以及一只相关个股的简要统计。"
-    "请严格基于给出的数据，从宏观角度研判当日市场环境与风险偏好，并说明其对个股的传导影响。"
+    "情绪结构、海外市场与美债/美联储动态）与该日及之前的公开消息面，以及一只相关个股的简要统计。"
+    "请严格基于给出的数据，从宏观角度研判当日市场环境与风险偏好：结合美元指数、美债收益率变动、"
+    "美股与美联储加息/降息线索判断外部流动性与风险偏好，再落到 A 股与个股。"
     "宏观与资金指标不可用项不要臆测；消息面未经核实，只作辅助。输出简洁中文 markdown，"
     "包含：① 指数/量能与资金流向透露的市场状态；② 情绪结构所处周期位置；"
-    "③ 消息面关键线索；④ 对该股次日操作的宏观约束与风险提示。"
-    "明确说明数据非实时、消息面未经核实、不构成投资建议。控制在 450 字以内。"
+    "③ 海外市场、美债与美联储动向及其传导；④ 消息面关键线索；"
+    "⑤ 对该股次日操作的宏观约束与风险提示。"
+    "明确说明数据非实时、消息面未经核实、不构成投资建议。控制在 500 字以内。"
 )
 
 
@@ -148,6 +152,8 @@ def _context_payload(code: str, target: date) -> dict:
     macro = {}
     try:
         snap = market_macro.macro_snapshot(day_iso)
+        overseas = snap.get("overseas") or {}
+        treasury = overseas.get("treasury") or {}
         macro = {
             "指数与量能": {
                 "指数": snap["indices"]["indices"],
@@ -160,11 +166,20 @@ def _context_payload(code: str, target: date) -> dict:
                 "融资余额": {"可用": snap["funds"]["margin"]["available"],
                              "说明": snap["funds"]["margin"]["note"]},
             },
+            "海外与美联储": {
+                "可用": overseas.get("available", False),
+                "海外指数": overseas.get("indices") or [],
+                "美债收益率": treasury.get("yields") or [],
+                "10Y-2Y利差": treasury.get("spread_10y_2y"),
+                "中美10年利差": treasury.get("cn_us_10y_spread"),
+                "说明": overseas.get("note", ""),
+            },
         }
     except Exception as exc:
         macro = {"note": f"大盘宏观数据获取失败：{type(exc).__name__}"}
     stock_n = news_service.stock_news(code, day_iso, limit=6)
     market_n = news_service.macro_news(day_iso, limit=6)
+    fed_n = news_service.fed_news(day_iso, limit=6)
     return {
         "大盘宏观": macro,
         "个股消息面": {
@@ -178,6 +193,13 @@ def _context_payload(code: str, target: date) -> dict:
             "新闻": [{"时间": i["time"], "标题": i["title"],
                       "摘要": i["summary"], "来源": i["source"]}
                      for i in market_n["items"]],
+        },
+        "美联储与海外消息面": {
+            "可用": fed_n["available"], "来源": fed_n["source"],
+            "最新动向": fed_n.get("latest_event"),
+            "新闻": [{"时间": i["time"], "标题": i["title"],
+                      "摘要": i["summary"], "来源": i["source"]}
+                     for i in fed_n["items"]],
         },
         "说明": "消息面为公开网页资讯，可能未经核实，仅供辅助参考，不构成投资建议。",
     }

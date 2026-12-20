@@ -80,7 +80,40 @@ Map<String, dynamic> macroJson = {
     ],
     'note': '',
   },
-  'dimensions': {'指数与量能': true, '资金流向': true, '情绪结构': true, '消息与政策': true},
+  'overseas': {
+    'available': true,
+    'indices': [
+      {'名称': '美元指数', '收盘': 106.44, '涨跌幅%': 0.36},
+      {'名称': '纳斯达克', '收盘': 24888.18, '涨跌幅%': 1.92},
+    ],
+    'treasury': {
+      'available': true,
+      'yields': [
+        {'期限': '美债2年', '收益率%': 4.81, '变动bp': 0.0},
+        {'期限': '美债10年', '收益率%': 4.98, '变动bp': -1.0},
+      ],
+      'spread_10y_2y': 0.17,
+      'cn_us_10y_spread': -3.47,
+      'note': '',
+    },
+    'note': '按目标日真实历史数据',
+  },
+  'fed_news': {
+    'available': true,
+    'items': [
+      {'时间': '2026-12-18 22:45:00', '标题': '多位美联储官员预计明年将继续加息', '摘要': 'x', '来源': '财联社'},
+    ],
+    'latest_event': {
+      'stance': '加息',
+      'title': '多位美联储官员预计明年将继续加息',
+      'time': '2026-12-18 22:45:00',
+    },
+    'note': '',
+  },
+  'dimensions': {
+    '指数与量能': true, '资金流向': true, '情绪结构': true,
+    '消息与政策': true, '海外与美联储': true,
+  },
   'note': '按目标日取数',
 };
 
@@ -428,23 +461,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('详情页：大盘情绪背景卡四维度展示，宏观解读按 macro focus 调用', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(1200, 2000));
+  testWidgets('详情页：大盘情绪背景卡五维度展示，含海外与美联储，宏观解读按 macro focus 调用', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 2200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     final repo = _FakeRepo();
     await tester.pumpWidget(_app(repository: repo));
     await tester.pumpAndSettle();
 
-    // 四个宏观维度
+    // 五个宏观维度
     expect(find.text('大盘情绪背景'), findsOneWidget);
     expect(find.text('指数与量能'), findsOneWidget);
     expect(find.text('资金流向'), findsOneWidget);
+    expect(find.text('海外与美联储'), findsOneWidget);
     expect(find.text('情绪结构'), findsOneWidget);
     expect(find.text('消息与政策'), findsOneWidget);
     expect(find.text('宏观解读'), findsOneWidget);
     expect(find.textContaining('两市成交'), findsWidgets);
     expect(find.textContaining('北向资金：未披露'), findsOneWidget);
+    // 海外与美联储：美元指数、美债收益率与变动、政策性新闻
+    expect(find.text('美元指数'), findsOneWidget);
+    expect(find.textContaining('10年 4.98% -1.0bp'), findsOneWidget);
+    expect(find.textContaining('中美10年利差 -3.47%'), findsOneWidget);
+    expect(find.textContaining('美联储动向（按标题识别）：加息'), findsOneWidget);
 
     // 点宏观解读：模型返回宏观口径内容，且 focus=macro
     await tester.tap(find.text('宏观解读'));

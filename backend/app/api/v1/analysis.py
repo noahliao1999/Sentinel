@@ -199,14 +199,21 @@ def market_macro_snapshot(day: date | None = None, news: bool = True):
     except Exception as exc:
         out["emotion"] = {"available": False, "note": f"情绪结构计算失败：{type(exc).__name__}"}
 
-    # 消息与政策
+    # 消息与政策 + 海外与美联储
     out["news"] = (news_service.macro_news(day_iso) if news else
                    {"available": False, "items": [], "note": "本次未请求消息面"})
+    out["fed_news"] = (news_service.fed_news(day_iso) if news else
+                       {"available": False, "items": [], "latest_event": None,
+                        "note": "本次未请求消息面"})
+    if not out.get("overseas"):
+        out["overseas"] = {"available": False, "indices": [], "treasury": {"available": False},
+                           "note": "未返回海外数据"}
     out["dimensions"] = {
         "指数与量能": out["indices"]["available"],
         "资金流向": out["funds"]["available"],
         "情绪结构": out["emotion"]["available"],
         "消息与政策": out["news"]["available"],
+        "海外与美联储": out["overseas"]["available"],
     }
     return out
 
