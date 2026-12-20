@@ -1,6 +1,7 @@
 import '../../core/api_client.dart';
 import 'odds_models.dart';
 import 'quant_models.dart';
+import 'watchlist_models.dart';
 
 /// 与 H5 完全共用 /api/v1 下的接口，本模块不引入任何新后端路由。
 class QuantRepository {
@@ -118,5 +119,23 @@ class QuantRepository {
       timeout: const Duration(seconds: 120),
     ) as Map;
     return SignalOddsReport.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  /// 量化选股：目标日收盘后的下一交易日关注池（首次计算约 20 秒，后端有缓存）。
+  Future<WatchlistReport> watchlist({
+    String? day,
+    Map<String, dynamic>? params,
+    int lookbackDays = 1095,
+  }) async {
+    final data = await _api.post(
+      '/api/v1/analysis/watchlist',
+      body: {
+        if (day != null) 'day': day,
+        if (params != null) 'params': params,
+        'lookback_days': lookbackDays,
+      },
+      timeout: const Duration(seconds: 120),
+    ) as Map;
+    return WatchlistReport.fromJson(Map<String, dynamic>.from(data));
   }
 }
