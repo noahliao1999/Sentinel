@@ -36,10 +36,22 @@ SYSTEM_PROMPT = (
 )
 
 
+MACRO_SYSTEM_PROMPT = (
+    "你是 A 股宏观策略研究员。用户会提供某交易日的大盘宏观快照（指数与量能、资金流向、"
+    "情绪结构）与该日及之前的公开消息面，以及一只相关个股的简要统计。"
+    "请严格基于给出的数据，从宏观角度研判当日市场环境与风险偏好，并说明其对个股的传导影响。"
+    "宏观与资金指标不可用项不要臆测；消息面未经核实，只作辅助。输出简洁中文 markdown，"
+    "包含：① 指数/量能与资金流向透露的市场状态；② 情绪结构所处周期位置；"
+    "③ 消息面关键线索；④ 对该股次日操作的宏观约束与风险提示。"
+    "明确说明数据非实时、消息面未经核实、不构成投资建议。控制在 450 字以内。"
+)
+
+
 class AIReviewRequest(BaseModel):
     code: str
     day: date | None = None
     dimensions: list[str] = []
+    focus: str = "stock"  # stock=个股研判；macro=大盘宏观解读
 
 
 def _views(code: str, target: date, dims: list[str]) -> list[dict]:
@@ -192,6 +204,7 @@ def ai_review(payload: AIReviewRequest):
     if not code:
         raise HTTPException(status_code=400, detail="code 不能为空")
     dims = [d for d in (payload.dimensions or []) if d in ("fund", "tech", "emotion")]
+    focus = payload.focus if payload.focus in ("stock", "macro") else "stock"
 
     from .stock_detail import _latest_data_day  # 延迟导入，避免路由初始化顺序耦合
     target = payload.day or _latest_data_day()
@@ -218,7 +231,7 @@ def ai_review(payload: AIReviewRequest):
     body = {
         "model": cfg["model"],
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": MACRO_SYSTEM_PROMPT if focus == "macro" else SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.3,
@@ -244,6 +257,7 @@ def ai_review(payload: AIReviewRequest):
         "code": detail.get("code"),
         "date": detail.get("date"),
         "model": cfg["model"],
+        "focus": focus,
         "content": content,
         "note": "模型输出仅供参考；数据为历史经验频率，非预测，不构成投资建议。",
     }

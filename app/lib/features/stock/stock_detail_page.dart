@@ -119,6 +119,13 @@ class _StockDetailPageState extends State<StockDetailPage> {
                         repository: _repo,
                       ),
                       const SizedBox(height: 16),
+                      _MacroCard(
+                        day: _effectiveDay,
+                        repository: _repo,
+                        code: d.code.isNotEmpty ? d.code : widget.code,
+                        baseUrl: widget.baseUrl,
+                      ),
+                      const SizedBox(height: 16),
                       _AiReviewCard(
                         code: d.code.isNotEmpty ? d.code : widget.code,
                         day: _effectiveDay,
@@ -747,6 +754,281 @@ class _FactorsCardState extends State<_FactorsCard> {
 
 /// 大模型研判卡：把本页的结构化统计交给用户自配的 OpenAI 兼容接口分析。
 /// 模型配置在设置页填写，密钥只存本机；模型输出仅作研究参考。
+/// 大盘情绪背景卡：从宏观角度展示指数与量能、资金流向、情绪结构、消息与政策。
+/// 单项不可用只显示降级说明，不编造数值；可一键让大模型做宏观解读。
+class _MacroCard extends StatefulWidget {
+  const _MacroCard({
+    required this.day,
+    required this.repository,
+    required this.code,
+    required this.baseUrl,
+  });
+
+  final String? day;
+  final MarketRepository? repository;
+  final String code;
+  final String baseUrl;
+
+  @override
+  State<_MacroCard> createState() => _MacroCardState();
+}
+
+class _MacroCardState extends State<_MacroCard> {
+  MacroSnapshot? _snap;
+  String? _error;
+  bool _loading = true;
+  bool _interpreting = false;
+  AiReview? _review;
+  String? _reviewError;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (widget.repository == null) return;
+    setState(() => _loading = true);
+    try {
+      final s = await widget.repository!.macroSnapshot(day: widget.day);
+      if (!mounted) return;
+      setState(() {
+        _snap = s;
+        _error = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _interpret() async {
+    if (widget.repository == null) return;
+    setState(() {
+      _interpreting = true;
+      _reviewError = null;
+    });
+    try {
+      final r = await widget.repository!.aiReview(widget.code, day: widget.day, focus: 'macro');
+      if (!mounted) return;
+      setState(() {
+        _review = r.available ? r : null;
+        _reviewError = r.available ? null : (r.note.isEmpty ? '未获得分析结果' : r.note);
+        _interpreting = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _reviewError = e.toString();
+        _interpreting = false;
+      });
+    }
+  }
+
+  Color _pctColor(double? v) {
+    if (v == null) return AppColors.muted;
+    if (v > 0) return AppColors.up;
+    if (v < 0) return AppColors.down;
+    return AppColors.muted;
+  }
+
+  String _pct(double? v) => v == null ? '—' : signedPct(v);
+
+  Widget _section(String title, Widget child) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                    color: AppColors.inkSoft)),
+            const SizedBox(height: 6),
+            child,
+          ],
+        ),
+      );
+
+  Widget _indices(MacroSnapshot s) {
+    if (!s.indices.available || s.indices.items.isEmpty) {
+      return Text(s.indices.note.isEmpty ? '指数数据暂不可用' : s.indices.note,
+          style: const TextStyle(fontSize: 11, color: AppColors.muted));
+    }
+    return Wrap(
+      spacing: 10,
+      runSpacing: 8,
+      children: [
+        ...s.indices.items.map((i) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceAlt,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(i.name, style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+                  const SizedBox(height: 2),
+                  Text(_pct(i.pct),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                          color: _pctColor(i.pct))),
+                ],
+              ),
+            )),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceAlt,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('两市成交', style: TextStyle(fontSize: 10, color: AppColors.muted)),
+              const SizedBox(height: 2),
+              Text(s.indices.volume.totalYi == null
+                      ? '—'
+                      : '${s.indices.volume.totalYi!.toStringAsFixed(0)}亿',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                      color: AppColors.ink)),
+              Text('量能 ${_pct(s.indices.volume.changePct)}',
+                  style: TextStyle(fontSize: 10, color: _pctColor(s.indices.volume.changePct))),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _funds(MacroSnapshot s) {
+    final main = s.funds.mainFlow;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (main != null)
+          Text('主力净流入 ${main.netYi == null ? '—' : '${main.netYi!.toStringAsFixed(1)}亿'}'
+              ' · 净占比 ${_pct(main.netPct)}',
+              style: TextStyle(fontSize: 11, color: _pctColor(main.netYi))),
+        if (main == null)
+          Text('主力资金流暂不可用', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+        const SizedBox(height: 3),
+        Text('北向资金：${s.funds.northbound.available ? '可用' : '未披露'}'
+            ' · 融资余额：${s.funds.margin.available ? '可用' : '未披露'}',
+            style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+      ],
+    );
+  }
+
+  Widget _emotion(MacroSnapshot s) {
+    if (!s.emotion.available) {
+      return Text(s.emotion.note.isEmpty ? '情绪结构暂不可用' : s.emotion.note,
+          style: const TextStyle(fontSize: 11, color: AppColors.muted));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('涨停 ${s.emotion.limitUp} · 跌停 ${s.emotion.limitDown} · '
+            '封板 ${s.emotion.sealedUp} · 炸板 ${s.emotion.broken} · '
+            '最高 ${s.emotion.maxBoard}板',
+            style: const TextStyle(fontSize: 11, color: AppColors.inkSoft)),
+        const SizedBox(height: 3),
+        Text('炸板率 ${s.emotion.brokenRate?.toStringAsFixed(1) ?? '—'}% · '
+            '宽度 ${s.emotion.breadthPct?.toStringAsFixed(1) ?? '—'}% · '
+            '昨涨停溢价 ${_pct(s.emotion.premiumPct)} · '
+            '择时 ${s.emotion.regime.isEmpty ? '—' : s.emotion.regime}',
+            style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+        if (s.emotion.regimeNote.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(s.emotion.regimeNote,
+              style: const TextStyle(fontSize: 10, color: AppColors.warn)),
+        ],
+      ],
+    );
+  }
+
+  Widget _news(MacroSnapshot s) {
+    if (!s.news.available || s.news.items.isEmpty) {
+      return Text(s.news.note.isEmpty ? '目标日及之前暂无宏观快讯' : s.news.note,
+          style: const TextStyle(fontSize: 11, color: AppColors.muted));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: s.news.items.take(5).map((n) => Padding(
+            padding: const EdgeInsets.only(bottom: 3),
+            child: Text('· ${n.title}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 10, color: AppColors.inkSoft)),
+          )).toList(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _snap;
+    final needsConfig = _reviewError != null && _reviewError!.contains('配置大模型');
+    return SectionCard(
+      title: '大盘情绪背景',
+      subtitle: '${widget.day ?? '最近交易日'} · 宏观视角 · 公开资讯仅作参考',
+      action: OutlinedButton.icon(
+        icon: Icon(_interpreting ? Icons.hourglass_top : Icons.travel_explore, size: 14),
+        label: Text(_interpreting ? '解读中…' : '宏观解读'),
+        onPressed: (_interpreting || _loading || s == null) ? null : _interpret,
+      ),
+      children: [
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          )
+        else if (_error != null)
+          NoticeBanner(text: _error!, color: AppColors.muted)
+        else if (s != null) ...[
+          _section('指数与量能', _indices(s)),
+          _section('资金流向', _funds(s)),
+          _section('情绪结构', _emotion(s)),
+          _section('消息与政策', _news(s)),
+          const SizedBox(height: 4),
+          Text(s.note, style: const TextStyle(fontSize: 9, color: AppColors.muted)),
+          if (_reviewError != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(child: NoticeBanner(text: _reviewError!, color: AppColors.warn)),
+                if (needsConfig)
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => SettingsPage(baseUrl: widget.baseUrl),
+                    )),
+                    child: const Text('去设置'),
+                  ),
+              ],
+            ),
+          ],
+          if (_review != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceAlt,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.line),
+              ),
+              child: SelectableText(_review!.content,
+                  style: const TextStyle(fontSize: 12, height: 1.6, color: AppColors.ink)),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
 class _AiReviewCard extends StatefulWidget {
   const _AiReviewCard({
     required this.code,

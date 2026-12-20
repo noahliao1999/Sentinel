@@ -84,15 +84,26 @@ class MarketRepository {
     return ReturnDistribution.fromJson(_asMap(data));
   }
 
+  /// 大盘宏观快照：指数与量能、资金流向、情绪结构、消息与政策。
+  Future<MacroSnapshot> macroSnapshot({String? day, bool news = true}) async {
+    final data = await _api.get('/api/v1/analysis/market/macro', query: {
+      if (day != null && day.isNotEmpty) 'day': day,
+      'news': '$news',
+    });
+    return MacroSnapshot.fromJson(_asMap(data));
+  }
+
   /// 大模型研判：把详情页的本地真实统计交给用户自配模型分析。
+  /// focus=macro 时由模型从宏观角度解读大盘环境与消息面。
   Future<AiReview> aiReview(String code,
-      {String? day, List<String> dimensions = const []}) async {
+      {String? day, List<String> dimensions = const [], String focus = 'stock'}) async {
     final data = await _api.post(
       '/api/v1/analysis/stock/ai-review',
       body: {
         'code': code,
         if (day != null && day.isNotEmpty) 'day': day,
         'dimensions': dimensions.where((d) => d.isNotEmpty).toList(),
+        'focus': focus,
       },
       timeout: const Duration(seconds: 120),
     );
@@ -222,6 +233,7 @@ class AiReview {
     required this.model,
     required this.date,
     required this.note,
+    this.focus = 'stock',
   });
 
   final bool available;
@@ -229,6 +241,7 @@ class AiReview {
   final String model;
   final String date;
   final String note;
+  final String focus;
 
   factory AiReview.fromJson(Map<String, dynamic> json) => AiReview(
         available: json['available'] == true,
@@ -236,6 +249,212 @@ class AiReview {
         model: json['model']?.toString() ?? '',
         date: json['date']?.toString() ?? '',
         note: json['note']?.toString() ?? '',
+        focus: json['focus']?.toString() ?? 'stock',
+      );
+}
+
+/// 大盘宏观快照：指数与量能、资金流向、情绪结构、消息与政策。
+/// 每个维度带 available，接口失败或未披露时前端只显示 note，不编造数值。
+class MacroSnapshot {
+  MacroSnapshot({
+    required this.date,
+    required this.indices,
+    required this.funds,
+    required this.emotion,
+    required this.news,
+    required this.dimensions,
+    required this.note,
+  });
+
+  final String date;
+  final MacroIndices indices;
+  final MacroFunds funds;
+  final MacroEmotion emotion;
+  final MacroNews news;
+  final Map<String, bool> dimensions;
+  final String note;
+
+  factory MacroSnapshot.fromJson(Map<String, dynamic> json) {
+    final idx = json['indices'] is Map ? Map<String, dynamic>.from(json['indices']) : <String, dynamic>{};
+    final funds = json['funds'] is Map ? Map<String, dynamic>.from(json['funds']) : <String, dynamic>{};
+    final emo = json['emotion'] is Map ? Map<String, dynamic>.from(json['emotion']) : <String, dynamic>{};
+    final news = json['news'] is Map ? Map<String, dynamic>.from(json['news']) : <String, dynamic>{};
+    final dims = json['dimensions'] is Map ? Map<String, dynamic>.from(json['dimensions']) : <String, dynamic>{};
+    return MacroSnapshot(
+      date: json['date']?.toString() ?? '',
+      indices: MacroIndices.fromJson(idx),
+      funds: MacroFunds.fromJson(funds),
+      emotion: MacroEmotion.fromJson(emo),
+      news: MacroNews.fromJson(news),
+      dimensions: dims.map((k, v) => MapEntry(k.toString(), v == true)),
+      note: json['note']?.toString() ?? '',
+    );
+  }
+}
+
+class MacroIndices {
+  MacroIndices({
+    required this.available,
+    required this.items,
+    required this.volume,
+    required this.note,
+  });
+
+  final bool available;
+  final List<MacroIndexItem> items;
+  final MacroVolume volume;
+  final String note;
+
+  factory MacroIndices.fromJson(Map<String, dynamic> json) => MacroIndices(
+        available: json['available'] == true,
+        items: ((json['indices'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => MacroIndexItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        volume: MacroVolume.fromJson(
+            json['volume'] is Map ? Map<String, dynamic>.from(json['volume']) : <String, dynamic>{}),
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+class MacroIndexItem {
+  MacroIndexItem({required this.name, required this.close, required this.pct, required this.amountYi});
+  final String name;
+  final double? close;
+  final double? pct;
+  final double? amountYi;
+
+  factory MacroIndexItem.fromJson(Map<String, dynamic> json) => MacroIndexItem(
+        name: json['名称']?.toString() ?? '',
+        close: asDouble(json['收盘']),
+        pct: asDouble(json['涨跌幅%']),
+        amountYi: asDouble(json['成交额亿元']),
+      );
+}
+
+class MacroVolume {
+  MacroVolume({required this.totalYi, required this.changePct});
+  final double? totalYi;
+  final double? changePct;
+
+  factory MacroVolume.fromJson(Map<String, dynamic> json) => MacroVolume(
+        totalYi: asDouble(json['两市成交额亿元']),
+        changePct: asDouble(json['量能环比%']),
+      );
+}
+
+class MacroFunds {
+  MacroFunds({
+    required this.available,
+    required this.mainFlow,
+    required this.northbound,
+    required this.margin,
+    required this.note,
+  });
+
+  final bool available;
+  final MacroMainFlow? mainFlow;
+  final MacroDegraded northbound;
+  final MacroDegraded margin;
+  final String note;
+
+  factory MacroFunds.fromJson(Map<String, dynamic> json) => MacroFunds(
+        available: json['available'] == true,
+        mainFlow: json['main_flow'] is Map
+            ? MacroMainFlow.fromJson(Map<String, dynamic>.from(json['main_flow']))
+            : null,
+        northbound: MacroDegraded.fromJson(
+            json['northbound'] is Map ? Map<String, dynamic>.from(json['northbound']) : <String, dynamic>{}),
+        margin: MacroDegraded.fromJson(
+            json['margin'] is Map ? Map<String, dynamic>.from(json['margin']) : <String, dynamic>{}),
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+class MacroMainFlow {
+  MacroMainFlow({required this.netYi, required this.netPct});
+  final double? netYi;
+  final double? netPct;
+
+  factory MacroMainFlow.fromJson(Map<String, dynamic> json) => MacroMainFlow(
+        netYi: asDouble(json['主力净流入亿元']),
+        netPct: asDouble(json['主力净占比%']),
+      );
+}
+
+class MacroDegraded {
+  MacroDegraded({required this.available, required this.note});
+  final bool available;
+  final String note;
+
+  factory MacroDegraded.fromJson(Map<String, dynamic> json) => MacroDegraded(
+        available: json['available'] == true,
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+class MacroEmotion {
+  MacroEmotion({
+    required this.available,
+    required this.limitUp,
+    required this.limitDown,
+    required this.sealedUp,
+    required this.broken,
+    required this.brokenRate,
+    required this.maxBoard,
+    required this.breadthPct,
+    required this.premiumPct,
+    required this.regime,
+    required this.regimeNote,
+    required this.note,
+  });
+
+  final bool available;
+  final int limitUp, limitDown, sealedUp, broken, maxBoard;
+  final double? brokenRate, breadthPct, premiumPct;
+  final String regime, regimeNote, note;
+
+  factory MacroEmotion.fromJson(Map<String, dynamic> json) => MacroEmotion(
+        available: json['available'] == true,
+        limitUp: asInt(json['涨停家数']),
+        limitDown: asInt(json['跌停家数']),
+        sealedUp: asInt(json['封板家数']),
+        broken: asInt(json['炸板数']),
+        brokenRate: asDouble(json['炸板率%']),
+        maxBoard: asInt(json['连板高度']),
+        breadthPct: asDouble(json['市场宽度%']),
+        premiumPct: asDouble(json['昨日涨停溢价%']),
+        regime: json['择时状态']?.toString() ?? '',
+        regimeNote: json['regime_note']?.toString() ?? '',
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+class MacroNews {
+  MacroNews({required this.available, required this.items, required this.note});
+  final bool available;
+  final List<MacroNewsItem> items;
+  final String note;
+
+  factory MacroNews.fromJson(Map<String, dynamic> json) => MacroNews(
+        available: json['available'] == true,
+        items: ((json['items'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => MacroNewsItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+class MacroNewsItem {
+  MacroNewsItem({required this.time, required this.title, required this.summary, required this.source});
+  final String time, title, summary, source;
+
+  factory MacroNewsItem.fromJson(Map<String, dynamic> json) => MacroNewsItem(
+        time: json['时间']?.toString() ?? json['time']?.toString() ?? '',
+        title: json['标题']?.toString() ?? json['title']?.toString() ?? '',
+        summary: json['摘要']?.toString() ?? json['summary']?.toString() ?? '',
+        source: json['来源']?.toString() ?? json['source']?.toString() ?? '',
       );
 }
 

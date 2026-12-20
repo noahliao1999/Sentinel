@@ -25,19 +25,64 @@ class _FakeRepo extends MarketRepository {
     return ReturnDistribution.fromJson(distJson(dimensions, scope));
   }
 
+  String lastFocus = 'stock';
+
   @override
   Future<AiReview> aiReview(String code,
-      {String? day, List<String> dimensions = const []}) async {
+      {String? day, List<String> dimensions = const [], String focus = 'stock'}) async {
+    lastFocus = focus;
     return AiReview.fromJson({
       'available': true,
       'code': code,
       'date': day ?? '2026-12-18',
       'model': 'gpt-4o-mini',
-      'content': '次日上涨概率偏高，注意炸板风险。',
+      'content': focus == 'macro' ? '大盘处于温和放量分歧期，注意高位连板风险。'
+                                  : '次日上涨概率偏高，注意炸板风险。',
       'note': '模型输出仅供参考。',
+      'focus': focus,
     });
   }
+
+  @override
+  Future<MacroSnapshot> macroSnapshot({String? day, bool news = true}) async {
+    return MacroSnapshot.fromJson(macroJson);
+  }
 }
+
+Map<String, dynamic> macroJson = {
+  'date': '2026-12-18',
+  'indices': {
+    'available': true,
+    'indices': [
+      {'名称': '上证指数', '收盘': 3619.74, '涨跌幅%': 0.1, '成交额亿元': 6204.3},
+      {'名称': '创业板指', '收盘': 2338.39, '涨跌幅%': -1.19, '成交额亿元': 3359.8},
+    ],
+    'volume': {'两市成交额亿元': 13466.4, '量能环比%': -0.4},
+    'note': '按目标日真实历史K线计算',
+  },
+  'funds': {
+    'available': true,
+    'main_flow': {'主力净流入亿元': -146.0, '主力净占比%': -2.35},
+    'northbound': {'available': false, 'note': '已停止披露'},
+    'margin': {'available': false, 'note': '接口下线'},
+    'note': '',
+  },
+  'emotion': {
+    'available': true,
+    '涨停家数': 67, '跌停家数': 5, '封板家数': 50, '炸板数': 17,
+    '炸板率%': 25.4, '连板高度': 3, '市场宽度%': 30.4,
+    '昨日涨停溢价%': 1.2, '择时状态': 'on', 'regime_note': '情绪偏强',
+  },
+  'news': {
+    'available': true,
+    'items': [
+      {'时间': '2026-12-18 22:00:00', '标题': '尾盘大资金发力', '摘要': 'x', '来源': '证券时报'},
+    ],
+    'note': '',
+  },
+  'dimensions': {'指数与量能': true, '资金流向': true, '情绪结构': true, '消息与政策': true},
+  'note': '按目标日取数',
+};
 
 Map<String, dynamic> distJson(List<String> dims, [String scope = 'stock']) {
   final names = {'fund': '资金面', 'tech': '技术面', 'emotion': '情绪面'};
@@ -380,6 +425,32 @@ void main() {
 
     expect(find.text('国光电器'), findsWidgets);
     expect(find.textContaining('2026-12-18'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('详情页：大盘情绪背景卡四维度展示，宏观解读按 macro focus 调用', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final repo = _FakeRepo();
+    await tester.pumpWidget(_app(repository: repo));
+    await tester.pumpAndSettle();
+
+    // 四个宏观维度
+    expect(find.text('大盘情绪背景'), findsOneWidget);
+    expect(find.text('指数与量能'), findsOneWidget);
+    expect(find.text('资金流向'), findsOneWidget);
+    expect(find.text('情绪结构'), findsOneWidget);
+    expect(find.text('消息与政策'), findsOneWidget);
+    expect(find.text('宏观解读'), findsOneWidget);
+    expect(find.textContaining('两市成交'), findsWidgets);
+    expect(find.textContaining('北向资金：未披露'), findsOneWidget);
+
+    // 点宏观解读：模型返回宏观口径内容，且 focus=macro
+    await tester.tap(find.text('宏观解读'));
+    await tester.pumpAndSettle();
+    expect(repo.lastFocus, 'macro');
+    expect(find.textContaining('大盘处于温和放量分歧期'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
