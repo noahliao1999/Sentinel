@@ -13,7 +13,7 @@ from data.service import DataService
 
 from ...core.analysis import (
     limit_pools, limitup_playbook, limitup_track, market, market_macro,
-    market_temperature, sentiment,
+    market_temperature, playbook_review, sentiment,
 )
 from ...services import news_service
 from ...services.token_store import load_token
@@ -342,3 +342,32 @@ def market_limitup_playbook(day: date | None = None, code: str | None = None,
             out["note"] = (f"{code} 不在 {out.get('date')} 涨停板池中，无法生成打板预演计划；"
                            + str(out.get("note") or ""))
     return out
+
+
+@lru_cache(maxsize=8)
+def _limitup_review_cached(day_iso: str, window: int) -> dict:
+    return playbook_review.review(date.fromisoformat(day_iso), window=window)
+
+
+@router.get("/market/limitup-review")
+def market_limitup_review(day: date | None = None, window: int = 20,
+                          refresh: bool = False):
+    """预演规则验证：回看最近 window 个交易日，检验预演标签在次日的真实表现。
+
+    对验证区间每个交易日的涨停股，按「明日预演计划」同一套规则给出优先级
+    （重点/观察/回避）、定位、封板强度、连板梯队与市场温度标签，再看它们下一交易日
+    的真实涨幅、收红、晋级（再封板）、炸板、跌停与大跌比例；返回总体、分维度分组
+    胜率表、逐日序列与重点/回避区分度结论。首次计算约十几秒，之后命中缓存。
+    """
+    target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
+    win = max(5, min(int(window), 40))
+    try:
+        if refresh:
+            return playbook_review.review(target, window=win)
+        return _limitup_review_cached(target.isoformat(), win)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"计算预演规则验证失败：{exc}")
