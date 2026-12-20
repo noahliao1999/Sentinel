@@ -810,7 +810,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
         table = _tableBrokenDown(items);
     }
     // 列数越多最小宽度越大；窗口够宽时由 FitDataTable 把列均分撑满卡片。
-    const minWidths = [840.0, 720.0, 720.0, 580.0];
+    const minWidths = [860.0, 720.0, 720.0, 580.0];
     return FitDataTable(
       minTableWidth: minWidths[_pool],
       horizontalPadding: 4,
