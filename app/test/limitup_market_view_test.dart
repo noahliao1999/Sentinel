@@ -129,6 +129,8 @@ final snapshotJson = {
       'first_time': '09:25:00',
       'last_time': '09:25:00',
       'fund_wan': 3499.3,
+      'float_mv_yi': 75.62,
+      'industry': '测试行业',
     }),
     _item('000586', '汇源通信', {
       'boards': 1,
@@ -137,6 +139,18 @@ final snapshotJson = {
       'first_time': '09:35:00',
       'last_time': '14:48:51',
       'fund_wan': 33454.0,
+      'float_mv_yi': 131.52,
+      'industry': '测试行业',
+    }),
+    _item('000881', '中广核技', {
+      'boards': 2,
+      'open_times': 0,
+      'one_word': false,
+      'first_time': '10:20:00',
+      'last_time': '10:20:00',
+      'fund_wan': 10000.0,
+      'float_mv_yi': 50.0,
+      'industry': '通信设备',
     }),
   ],
   'broken_up': [
@@ -203,20 +217,45 @@ void main() {
     expect(find.text('跌停板'), findsOneWidget);
     expect(find.text('跌停炸板'), findsOneWidget);
 
-    // 筛选 chip 带命中数与占比
-    expect(find.text('一字板 1 · 50.0%'), findsOneWidget);
-    expect(find.text('回封 1 · 50.0%'), findsOneWidget);
+    // 主线行业热度条：同一行业涨停≥2 只才展示
+    expect(find.text('行业热度'), findsOneWidget);
+    expect(find.text('2只'), findsOneWidget);
+    expect(find.text('3板'), findsOneWidget);
 
-    // 表格内容：保留封单额/成交额，封板时间与涨停统计仍在详情页
+    // 筛选 chip 带命中数与占比
+    expect(find.text('全部 3'), findsOneWidget);
+    expect(find.text('一字板 1 · 33.3%'), findsOneWidget);
+    expect(find.text('回封 1 · 33.3%'), findsOneWidget);
+    expect(find.text('非一字 2 · 66.7%'), findsOneWidget);
+    expect(find.text('强封 2 · 66.7%'), findsOneWidget);
+    expect(find.text('早盘板 2 · 66.7%'), findsOneWidget);
+    expect(find.text('小盘 2 · 66.7%'), findsOneWidget);
+
+    // 表格内容：封单额+封单比、类型+首封时间与封板强度、换手+流通市值
     expect(find.text('国光电器'), findsOneWidget);
     expect(find.text('一字板'), findsOneWidget);
     expect(find.text('回封5次'), findsOneWidget);
-    expect(find.text('封单额'), findsWidgets);
+    expect(find.text('封单额 / 封单比'), findsOneWidget);
     expect(find.text('成交额'), findsWidgets);
     expect(find.text('封板时间'), findsNothing);
     expect(find.text('涨停统计'), findsNothing);
+    expect(find.text('封单比 0.46%'), findsOneWidget);
+    expect(find.text('封单比 2.54%'), findsOneWidget);
+    expect(find.text('首封 09:25 · 强封'), findsOneWidget);
+    expect(find.text('首封 09:35 · 弱封'), findsOneWidget);
+    expect(find.text('流通 75.6亿'), findsOneWidget);
+    expect(find.text('流通 132亿'), findsOneWidget);
     expect(find.text('3.35亿'), findsWidgets);
     expect(find.text('3499万'), findsWidgets);
+
+    // 点击行业热度筛出该行业，再点取消
+    await tester.tap(find.text('测试行业').first);
+    await tester.pumpAndSettle();
+    expect(find.text('显示 2 / 3 只'), findsOneWidget);
+    expect(find.text('中广核技'), findsNothing);
+    await tester.tap(find.text('× 清除行业'));
+    await tester.pumpAndSettle();
+    expect(find.text('中广核技'), findsOneWidget);
 
     // 切换池子
     await tester.tap(find.text('涨停炸板'));
@@ -256,12 +295,38 @@ void main() {
     }));
     await tester.pumpAndSettle();
 
-    // 点国光电器那一行的行业单元格（非名称列）
-    await tester.tap(find.text('测试行业').first);
+    // 点国光电器那一行的行业单元格（非名称列；排除上方行业热度条）
+    final rowIndustry = find.descendant(
+        of: find.byType(DataTable), matching: find.text('测试行业')).first;
+    await tester.tap(rowIndustry);
     await tester.pumpAndSettle();
 
     expect(tapped, isNotNull);
     expect(tapped!.code, '002045');
+  });
+
+  testWidgets('涨停池表头排序：按封单比降序/升序', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    double y(String name) => tester.getTopLeft(find.text(name)).dy;
+
+    // 默认顺序（连板优先）：国光电器在最前
+    expect(y('国光电器') < y('中广核技'), isTrue);
+
+    // 点击「封单额 / 封单比」：降序 汇源 2.54% > 中广核技 2.00% > 国光 0.46%
+    await tester.tap(find.text('封单额 / 封单比'));
+    await tester.pumpAndSettle();
+    expect(y('汇源通信') < y('中广核技'), isTrue);
+    expect(y('中广核技') < y('国光电器'), isTrue);
+
+    // 再点一次切换为升序
+    await tester.tap(find.text('封单额 / 封单比'));
+    await tester.pumpAndSettle();
+    expect(y('国光电器') < y('中广核技'), isTrue);
+    expect(y('中广核技') < y('汇源通信'), isTrue);
   });
 
   testWidgets('窄窗口下不溢出', (tester) async {
