@@ -39,6 +39,11 @@ class _LimitUpPageState extends State<LimitUpPage> {
         name: item.displayName);
   }
 
+  void _openPlaybookDetail(String code, String day, String name) {
+    openStockDetail(context,
+        code: code, day: day, baseUrl: _baseUrl, name: name);
+  }
+
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
@@ -47,6 +52,7 @@ class _LimitUpPageState extends State<LimitUpPage> {
         baseUrl: _baseUrl,
         onStockTap: _openStockDetail,
         onTrackTap: _openTrackDetail,
+        onPlaybookTap: _openPlaybookDetail,
       ),
     );
   }

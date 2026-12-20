@@ -7,6 +7,7 @@ import '../../core/ui.dart';
 import '../analysis/market_repository.dart';
 import '../analysis/market_widgets.dart';
 import 'limit_pool_logic.dart';
+import 'playbook_widgets.dart';
 
 /// 打板真实数据视图：页面从上到下只保留
 /// ① 右上角极简日期按钮（点击选交易日，选中即自动取数）+ 数据来源角标
@@ -20,6 +21,7 @@ class LimitUpMarketView extends StatefulWidget {
     this.repository,
     this.onStockTap,
     this.onTrackTap,
+    this.onPlaybookTap,
   });
 
   final String baseUrl;
@@ -33,6 +35,9 @@ class LimitUpMarketView extends StatefulWidget {
   /// 昨日涨停追踪表中点击个股跳转详情（日期为目标交易日）。
   final void Function(LimitUpTrackItem item, String day)? onTrackTap;
 
+  /// 明日预演中点击个股名称跳转详情（code 含交易所后缀，day 为信号日）。
+  final void Function(String code, String day, String name)? onPlaybookTap;
+
   @override
   State<LimitUpMarketView> createState() => _LimitUpMarketViewState();
 }
@@ -44,12 +49,16 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
   String? _poolDay;
   SentimentSnapshot? _sentiment;
 
-  // 0=当日四池；1=昨日涨停今日追踪（按需加载，切日期自动重取）
+  // 0=当日四池；1=昨日涨停今日追踪；2=明日预演计划（均按需加载，切日期自动重取）
   int _mode = 0;
   LimitUpTrackSnapshot? _track;
   String? _trackDay;
   String _trackFilter = 'all';
   String _trackSort = 'boards';
+  LimitUpPlaybookSnapshot? _playbook;
+  String? _playbookDay;
+  String _planFilter = 'all';
+  String _planCode = '';
 
   int _pool = 0;
   String _filterId = 'all';
@@ -95,6 +104,10 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     }
     if (_mode == 1) {
       await _fetchTrack(force: force);
+      return;
+    }
+    if (_mode == 2) {
+      await _fetchPlaybook(force: force);
       return;
     }
     if (mounted) setState(() => loading = true);
@@ -156,6 +169,36 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     }
   }
 
+  Future<void> _fetchPlaybook({bool force = false}) async {
+    if (selectedDay == null) {
+      setResult(note: null, error: null);
+      return;
+    }
+    if (!force && _playbook != null && _playbookDay == selectedDay) return;
+    if (mounted) {
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
+    try {
+      final p = await repo.limitUpPlaybook(day: selectedDay);
+      if (!mounted) return;
+      setState(() {
+        _playbook = p;
+        _playbookDay = selectedDay;
+        _planFilter = 'all';
+        _planCode = '';
+        _keyword = '';
+        _searchCtrl.clear();
+        loading = false;
+        error = null;
+      });
+    } catch (e) {
+      setResult(error: e.toString());
+    }
+  }
+
   void _selectMode(int m) {
     if (_mode == m) return;
     setState(() {
@@ -167,9 +210,13 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       _industryFilter = '';
       _poolSort = 'default';
       _poolSortDesc = true;
+      _planFilter = 'all';
+      _planCode = '';
     });
     if (m == 1) {
       _fetchTrack();
+    } else if (m == 2) {
+      _fetchPlaybook();
     } else if (_snapshot == null || _poolDay != selectedDay) {
       _fetch();
     }
@@ -209,6 +256,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
   Widget _toolbar() {
     final snap = _snapshot;
     final tr = _track;
+    final pb = _playbook;
     return Row(
       children: [
         _modeSwitch(),
@@ -217,18 +265,20 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
           _sourceBadge(snap),
         if (_mode == 1 && tr != null && _trackDay == selectedDay)
           _trackSourceBadge(tr),
+        if (_mode == 2 && pb != null && _playbookDay == selectedDay)
+          _playbookSourceBadge(pb),
         const SizedBox(width: 10),
         _dateButton(),
       ],
     );
   }
 
-  /// 两个视图切换：当日打板四池 / 昨日涨停今日追踪。
+  /// 三个视图切换：当日打板四池 / 昨日涨停今日追踪 / 明日预演计划。
   Widget _modeSwitch() {
-    Widget item(int m, String label, IconData icon) {
+    Widget item(int m, String label, IconData icon, String tip) {
       final selected = _mode == m;
       return Tooltip(
-        message: m == 0 ? '所选交易日的涨停/炸板/跌停/跌停炸板四池' : '回看上一交易日涨停板在所选交易日的表现',
+        message: tip,
         child: InkWell(
           onTap: loading ? null : () => _selectMode(m),
           borderRadius: BorderRadius.circular(6),
@@ -270,9 +320,33 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          item(0, '当日四池', Icons.grid_view_rounded),
+          item(0, '当日四池', Icons.grid_view_rounded,
+              '所选交易日的涨停/炸板/跌停/跌停炸板四池'),
           const SizedBox(width: 2),
-          item(1, '昨日追踪', Icons.track_changes_rounded),
+          item(1, '昨日追踪', Icons.track_changes_rounded,
+              '回看上一交易日涨停板在所选交易日的表现'),
+          const SizedBox(width: 2),
+          item(2, '明日预演', Icons.event_note_rounded,
+              '按所选交易日的涨停池，生成下一交易日的竞价观察与条件化操作预案'),
+        ],
+      ),
+    );
+  }
+
+  Widget _playbookSourceBadge(LimitUpPlaybookSnapshot p) {
+    final east = p.fromEastmoney;
+    final color = east ? AppColors.info : AppColors.warn;
+    final label = east ? '东财榜单' : '本地日线近似';
+    final tip = '${p.date} 涨停池来源：'
+        '${east ? '东方财富盘后榜单' : '本地日线近似'}；预演为规则化推演，非实时行情。\n${p.note}';
+    return Tooltip(
+      message: tip,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          StatusChip(label: label, color: color),
+          const SizedBox(width: 5),
+          const Icon(Icons.info_outline, size: 14, color: AppColors.muted),
         ],
       ),
     );
@@ -381,6 +455,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
   @override
   Widget buildData() {
     if (_mode == 1) return _buildTrack();
+    if (_mode == 2) return _buildPlaybook();
     final snap = _snapshot;
     if (snap == null) {
       return const EmptyHint(text: '点击右上角日期选择交易日，自动获取当日数据');
@@ -1190,6 +1265,284 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
           _textCell(x.industry),
         ], x));
       }).toList(),
+    );
+  }
+
+  // ---------------- 明日预演计划（竞价观察 + 三档情景 + 关键价位 + 风控） ----------------
+
+  void _openPlanDetail(PlaybookPlan p) {
+    final cb = widget.onPlaybookTap;
+    if (cb == null) return;
+    final day = _playbookDay ?? selectedDay ?? '';
+    cb(p.tsCode.isNotEmpty ? p.tsCode : p.code, day, p.displayName);
+  }
+
+  List<PlaybookPlan> _filterPlans(List<PlaybookPlan> all) {
+    var list = all
+        .where((p) => _planFilter == 'all' || p.bias == _planFilter)
+        .toList();
+    final k = _keyword.trim().toLowerCase();
+    if (k.isNotEmpty) {
+      list = list
+          .where((p) =>
+              p.name.toLowerCase().contains(k) ||
+              p.code.toLowerCase().contains(k) ||
+              p.tsCode.toLowerCase().contains(k) ||
+              p.industry.toLowerCase().contains(k))
+          .toList();
+    }
+    return list;
+  }
+
+  PlaybookPlan? _selectedPlan(List<PlaybookPlan> filtered) {
+    if (filtered.isEmpty) return null;
+    for (final p in filtered) {
+      if (p.code == _planCode) return p;
+    }
+    return filtered.first;
+  }
+
+  Widget _buildPlaybook() {
+    final pb = _playbook;
+    if (pb == null) {
+      return const EmptyHint(text: '点击右上角日期选择交易日，自动生成下一交易日预演计划');
+    }
+    if (!pb.available) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NoticeBanner(
+            text: pb.note.isEmpty ? '所选交易日暂无涨停板数据，无法生成预演计划' : pb.note,
+            color: AppColors.warn,
+          ),
+        ],
+      );
+    }
+    final all = pb.plans;
+    final filtered = _filterPlans(all);
+    final selected = _selectedPlan(filtered);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PlaybookMarketStrip(
+          market: pb.market,
+          date: pb.date,
+          nextLabel: pb.nextLabel,
+        ),
+        const SizedBox(height: 10),
+        _planToolbar(pb, all.length, filtered.length),
+        const SizedBox(height: 10),
+        if (filtered.isEmpty || selected == null)
+          const EmptyHint(text: '没有符合筛选条件的预演计划')
+        else
+          LayoutBuilder(builder: (context, c) {
+            final wide = c.maxWidth >= 1000;
+            final detail = PlaybookPlanDetail(
+              plan: selected,
+              nextLabel: pb.nextLabel,
+              onTapName: widget.onPlaybookTap == null
+                  ? null
+                  : () => _openPlanDetail(selected),
+            );
+            if (wide) {
+              return SizedBox(
+                height: 690,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 330, child: _planList(filtered, selected)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SingleChildScrollView(child: detail),
+                    ),
+                  ],
+                ),
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(height: 300, child: _planList(filtered, selected)),
+                const SizedBox(height: 12),
+                detail,
+              ],
+            );
+          }),
+        const SizedBox(height: 8),
+        Text(
+          pb.note,
+          style: const TextStyle(
+              fontSize: 11, color: AppColors.muted, height: 1.4),
+        ),
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
+  Widget _planToolbar(LimitUpPlaybookSnapshot pb, int total, int shown) {
+    int countOf(String bias) =>
+        pb.plans.where((p) => p.bias == bias).length;
+    final specs = <List<Object>>[
+      ['all', '全部', total],
+      ['focus', '重点', countOf('focus')],
+      ['watch', '观察', countOf('watch')],
+      ['avoid', '回避', countOf('avoid')],
+    ];
+    return Row(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final s in specs) ...[
+                  Builder(builder: (context) {
+                    final id = s[0] as String;
+                    final selected = _planFilter == id;
+                    return ChoiceChip(
+                      label: Text(
+                        '${s[1]} ${s[2]}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected ? AppColors.ink : AppColors.inkSoft,
+                        ),
+                      ),
+                      selected: selected,
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onSelected: (_) => setState(() {
+                        _planFilter = id;
+                        _planCode = '';
+                      }),
+                    );
+                  }),
+                  const SizedBox(width: 6),
+                ],
+                if (shown != total)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: Text(
+                      '显示 $shown / $total 只',
+                      style: const TextStyle(
+                          fontSize: 11, color: AppColors.muted),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        SizedBox(
+          width: 190,
+          child: TextField(
+            controller: _searchCtrl,
+            style: const TextStyle(fontSize: 12),
+            decoration: const InputDecoration(
+              hintText: '搜索名称 / 代码 / 行业',
+              hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+              prefixIcon: Icon(Icons.search, size: 15),
+              prefixIconConstraints:
+                  BoxConstraints(minWidth: 30, minHeight: 30),
+              isDense: true,
+              contentPadding:
+                  EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            ),
+            onChanged: (v) => setState(() => _keyword = v),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _planList(List<PlaybookPlan> items, PlaybookPlan selected) {
+    return ListView.separated(
+      padding: EdgeInsets.zero,
+      itemCount: items.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 6),
+      itemBuilder: (context, i) => _planTile(items[i], items[i].code == selected.code),
+    );
+  }
+
+  Widget _planTile(PlaybookPlan p, bool selected) {
+    final biasColor = playbookBiasColor(p.bias);
+    final prob = p.odds.available ? p.odds.probPct : null;
+    return InkWell(
+      onTap: () => setState(() => _planCode = p.code),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.brandSoft : AppColors.surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+              color: selected ? AppColors.primary : AppColors.line),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                StatusChip(label: p.biasLabel, color: biasColor),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    p.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink),
+                  ),
+                ),
+                Text(
+                  '${p.boards}板',
+                  style: AppTheme.number.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: p.boards >= 3 ? AppColors.up : AppColors.warn),
+                ),
+              ],
+            ),
+            const SizedBox(height: 3),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${p.code} · ${p.setupLabel}'
+                    '${p.industry.isEmpty ? '' : ' · ${p.industry}'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        const TextStyle(fontSize: 11, color: AppColors.muted),
+                  ),
+                ),
+                if (prob != null)
+                  Text(
+                    '再封 ${prob.toStringAsFixed(1)}%',
+                    style: AppTheme.number.copyWith(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: prob >= 40
+                            ? AppColors.up
+                            : (prob >= 25 ? AppColors.warn : AppColors.info)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              p.summary,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 11, color: AppColors.inkSoft, height: 1.3),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

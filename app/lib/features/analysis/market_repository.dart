@@ -66,6 +66,19 @@ class MarketRepository {
     return LimitUpTrackSnapshot.fromJson(_asMap(data));
   }
 
+  /// 明日打板预演计划：所选交易日涨停池在下一交易日的条件化操作预案。
+  /// 传 code 时只返回该股计划（plan 字段），按需取单只。
+  Future<LimitUpPlaybookSnapshot> limitUpPlaybook(
+      {String? day, String? code, bool refresh = false}) async {
+    final data =
+        await _api.get('/api/v1/analysis/market/limitup-playbook', query: {
+      if (day != null) 'day': day,
+      if (code != null && code.isNotEmpty) 'code': code,
+      if (refresh) 'refresh': 'true',
+    });
+    return LimitUpPlaybookSnapshot.fromJson(_asMap(data));
+  }
+
   /// 个股详情：近期真实日线 + 统计 + 次日涨停经验概率。
   Future<StockDetail> stockDetail(String code,
       {String? day, int lookback = 420, int bars = 30}) async {
@@ -1882,5 +1895,448 @@ class SectorLeader {
       leaderBoards: asInt(leader['boards']),
       up: asInt(json['up']),
     );
+  }
+}
+
+// ---------------- 明日打板预演计划 ----------------
+
+Map<String, dynamic> _playbookMap(dynamic v) =>
+    v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
+
+List<Map<String, dynamic>> _playbookMaps(dynamic v) => ((v as List?) ?? [])
+    .whereType<Map>()
+    .map((e) => Map<String, dynamic>.from(e))
+    .toList();
+
+/// 竞价观察点：观察什么 + 具体阈值/说明。
+class PlaybookWatch {
+  const PlaybookWatch({required this.label, required this.detail});
+
+  final String label;
+  final String detail;
+
+  factory PlaybookWatch.fromJson(Map<String, dynamic> json) => PlaybookWatch(
+        label: json['label']?.toString() ?? '',
+        detail: json['detail']?.toString() ?? '',
+      );
+}
+
+/// 情景分支：什么条件 → 持仓怎么做 / 空仓怎么做 / 仓位上限。
+class PlaybookScenario {
+  const PlaybookScenario({
+    required this.key,
+    required this.label,
+    required this.condition,
+    required this.hold,
+    required this.entry,
+    required this.position,
+  });
+
+  final String key;
+  final String label;
+  final String condition;
+  final String hold;
+  final String entry;
+  final String position;
+
+  factory PlaybookScenario.fromJson(Map<String, dynamic> json) =>
+      PlaybookScenario(
+        key: json['key']?.toString() ?? '',
+        label: json['label']?.toString() ?? '',
+        condition: json['condition']?.toString() ?? '',
+        hold: json['hold']?.toString() ?? '',
+        entry: json['entry']?.toString() ?? '',
+        position: json['position']?.toString() ?? '',
+      );
+}
+
+/// 竞价观察：强/平阈值、竞价金额参考线与观察清单。
+class PlaybookAuction {
+  PlaybookAuction({
+    required this.strongOpenPct,
+    required this.neutralOpenPct,
+    required this.refAmountWan,
+    required this.watch,
+  });
+
+  final double strongOpenPct;
+  final double neutralOpenPct;
+  final double? refAmountWan;
+  final List<PlaybookWatch> watch;
+
+  factory PlaybookAuction.fromJson(Map<String, dynamic> json) =>
+      PlaybookAuction(
+        strongOpenPct: asDouble(json['strong_open_pct']),
+        neutralOpenPct: asDouble(json['neutral_open_pct']),
+        refAmountWan: _nullableDouble(json['ref_amount_wan']),
+        watch: _playbookMaps(json['watch']).map(PlaybookWatch.fromJson).toList(),
+      );
+}
+
+/// 关键价位：明日涨停/跌停价、昨收防守位、止损参考。
+class PlaybookLevels {
+  PlaybookLevels({
+    required this.prevClose,
+    required this.limitUp,
+    required this.limitDown,
+    required this.defense,
+    required this.stopLoss,
+    required this.stopPct,
+    required this.limitRatioPct,
+  });
+
+  final double? prevClose;
+  final double? limitUp;
+  final double? limitDown;
+  final double? defense;
+  final double? stopLoss;
+  final double? stopPct;
+  final double limitRatioPct;
+
+  factory PlaybookLevels.fromJson(Map<String, dynamic> json) => PlaybookLevels(
+        prevClose: _nullableDouble(json['prev_close']),
+        limitUp: _nullableDouble(json['limit_up']),
+        limitDown: _nullableDouble(json['limit_down']),
+        defense: _nullableDouble(json['defense']),
+        stopLoss: _nullableDouble(json['stop_loss']),
+        stopPct: _nullableDouble(json['stop_pct']),
+        limitRatioPct: asDouble(json['limit_ratio_pct']),
+      );
+}
+
+/// 次日再封板经验概率（与个股详情同一口径的历史统计）。
+class PlaybookOdds {
+  PlaybookOdds({
+    required this.available,
+    required this.probPct,
+    required this.rawRatePct,
+    required this.baseRatePct,
+    required this.sampleCount,
+    required this.level,
+    required this.ciLowPct,
+    required this.ciHighPct,
+    required this.sampleWarning,
+    required this.note,
+  });
+
+  final bool available;
+  final double? probPct;
+  final double? rawRatePct;
+  final double? baseRatePct;
+  final int sampleCount;
+  final String level;
+  final double? ciLowPct;
+  final double? ciHighPct;
+  final bool sampleWarning;
+  final String note;
+
+  factory PlaybookOdds.fromJson(Map<String, dynamic> json) => PlaybookOdds(
+        available: json['available'] == true,
+        probPct: _nullableDouble(json['prob_pct']),
+        rawRatePct: _nullableDouble(json['raw_rate_pct']),
+        baseRatePct: _nullableDouble(json['base_rate_pct']),
+        sampleCount: asInt(json['sample_count']),
+        level: json['level']?.toString() ?? '',
+        ciLowPct: _nullableDouble(json['ci_low_pct']),
+        ciHighPct: _nullableDouble(json['ci_high_pct']),
+        sampleWarning: json['sample_warning'] == true,
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+/// 昨日梯队（首板/2板/3板+）今日已实现的赚钱效应。
+class PlaybookLadder {
+  PlaybookLadder({
+    required this.key,
+    required this.label,
+    required this.total,
+    required this.promotionRate,
+    required this.avgPct,
+    required this.avgOpenPct,
+    required this.redRate,
+  });
+
+  final String key;
+  final String label;
+  final int total;
+  final double promotionRate;
+  final double? avgPct;
+  final double? avgOpenPct;
+  final double? redRate;
+
+  factory PlaybookLadder.fromJson(Map<String, dynamic> json) => PlaybookLadder(
+        key: json['key']?.toString() ?? '',
+        label: json['label']?.toString() ?? '',
+        total: asInt(json['total']),
+        promotionRate: asDouble(json['promotion_rate']),
+        avgPct: _nullableDouble(json['avg_pct']),
+        avgOpenPct: _nullableDouble(json['avg_open_pct']),
+        redRate: _nullableDouble(json['red_rate']),
+      );
+}
+
+/// 昨日涨停今日已实现的整体溢价/晋级情况。
+class PlaybookPrevPremium {
+  PlaybookPrevPremium({
+    required this.available,
+    required this.date,
+    required this.prevDate,
+    required this.avgPct,
+    required this.avgOpenPct,
+    required this.redRate,
+    required this.promotionRate,
+    required this.brokenRate,
+    required this.limitDownRate,
+    required this.bigDropRate,
+  });
+
+  final bool available;
+  final String date;
+  final String prevDate;
+  final double? avgPct;
+  final double? avgOpenPct;
+  final double? redRate;
+  final double? promotionRate;
+  final double? brokenRate;
+  final double? limitDownRate;
+  final double? bigDropRate;
+
+  factory PlaybookPrevPremium.fromJson(Map<String, dynamic> json) =>
+      PlaybookPrevPremium(
+        available: json['available'] == true,
+        date: dateLabel(json['date']),
+        prevDate: dateLabel(json['prev_date']),
+        avgPct: _nullableDouble(json['avg_pct']),
+        avgOpenPct: _nullableDouble(json['avg_open_pct']),
+        redRate: _nullableDouble(json['red_rate']),
+        promotionRate: _nullableDouble(json['promotion_rate']),
+        brokenRate: _nullableDouble(json['broken_rate']),
+        limitDownRate: _nullableDouble(json['limit_down_rate']),
+        bigDropRate: _nullableDouble(json['big_drop_rate']),
+      );
+}
+
+/// 预演计划的市场环境：温度、封板率、昨日涨停溢价、梯队与仓位建议。
+class PlaybookMarket {
+  PlaybookMarket({
+    required this.tempAvailable,
+    required this.tempScore,
+    required this.tempGrade,
+    required this.tempGradeKey,
+    required this.tempChange,
+    required this.limitUp,
+    required this.brokenUp,
+    required this.sealRate,
+    required this.maxBoard,
+    required this.boardDist,
+    required this.prevPremium,
+    required this.ladder,
+    required this.positionCap,
+    required this.positionAdvice,
+    required this.summary,
+  });
+
+  final bool tempAvailable;
+  final double? tempScore;
+  final String tempGrade;
+  final String tempGradeKey;
+  final double? tempChange;
+  final int limitUp;
+  final int brokenUp;
+  final double? sealRate;
+  final int maxBoard;
+  final Map<String, int> boardDist;
+  final PlaybookPrevPremium prevPremium;
+  final List<PlaybookLadder> ladder;
+  final String positionCap;
+  final String positionAdvice;
+  final String summary;
+
+  factory PlaybookMarket.fromJson(Map<String, dynamic> json) {
+    final temp = _playbookMap(json['temperature']);
+    final prev = _playbookMap(json['prev_premium']);
+    final pos = _playbookMap(json['position']);
+    final dist = <String, int>{};
+    _playbookMap(json['board_dist']).forEach((k, v) => dist[k] = asInt(v));
+    return PlaybookMarket(
+      tempAvailable: temp['available'] == true,
+      tempScore: _nullableDouble(temp['score']),
+      tempGrade: temp['grade']?.toString() ?? '—',
+      tempGradeKey: temp['grade_key']?.toString() ?? '',
+      tempChange: _nullableDouble(temp['change']),
+      limitUp: asInt(json['limit_up']),
+      brokenUp: asInt(json['broken_up']),
+      sealRate: _nullableDouble(json['seal_rate']),
+      maxBoard: asInt(json['max_board']),
+      boardDist: dist,
+      prevPremium: PlaybookPrevPremium.fromJson(prev),
+      ladder: _playbookMaps(json['ladder']).map(PlaybookLadder.fromJson).toList(),
+      positionCap: pos['cap']?.toString() ?? '',
+      positionAdvice: pos['advice']?.toString() ?? '',
+      summary: json['summary']?.toString() ?? '',
+    );
+  }
+}
+
+/// 单只涨停股的明日预演计划。
+class PlaybookPlan {
+  PlaybookPlan({
+    required this.code,
+    required this.tsCode,
+    required this.name,
+    required this.industry,
+    required this.close,
+    required this.boards,
+    required this.stat,
+    required this.oneWord,
+    required this.tWord,
+    required this.resume,
+    required this.openTimes,
+    required this.firstTime,
+    required this.lastTime,
+    required this.fundWan,
+    required this.sealRatioPct,
+    required this.floatMvYi,
+    required this.turnoverRate,
+    required this.amountWan,
+    required this.sealGrade,
+    required this.sealGradeLabel,
+    required this.setup,
+    required this.setupLabel,
+    required this.bias,
+    required this.biasLabel,
+    required this.score,
+    required this.summary,
+    required this.auction,
+    required this.scenarios,
+    required this.levels,
+    required this.odds,
+    required this.risks,
+  });
+
+  final String code;
+  final String tsCode;
+  final String name;
+  final String industry;
+  final double? close;
+  final int boards;
+  final String stat;
+  final bool oneWord;
+  final bool tWord;
+  final bool resume;
+  final int? openTimes;
+  final String firstTime;
+  final String lastTime;
+  final double? fundWan;
+  final double? sealRatioPct;
+  final double? floatMvYi;
+  final double? turnoverRate;
+  final double? amountWan;
+  final String sealGrade;
+  final String sealGradeLabel;
+  final String setup;
+  final String setupLabel;
+
+  /// focus 重点 / watch 观察 / avoid 回避
+  final String bias;
+  final String biasLabel;
+  final int score;
+  final String summary;
+  final PlaybookAuction auction;
+  final List<PlaybookScenario> scenarios;
+  final PlaybookLevels levels;
+  final PlaybookOdds odds;
+  final List<String> risks;
+
+  String get displayName => name.isNotEmpty ? name : code;
+
+  factory PlaybookPlan.fromJson(Map<String, dynamic> json) => PlaybookPlan(
+        code: json['code']?.toString() ?? '',
+        tsCode: json['ts_code']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        industry: json['industry']?.toString() ?? '',
+        close: _nullableDouble(json['close']),
+        boards: asInt(json['boards'], 1),
+        stat: json['stat']?.toString() ?? '',
+        oneWord: json['one_word'] == true,
+        tWord: json['t_word'] == true,
+        resume: json['resume'] == true,
+        openTimes:
+            json['open_times'] == null ? null : asInt(json['open_times']),
+        firstTime: json['first_time']?.toString() ?? '',
+        lastTime: json['last_time']?.toString() ?? '',
+        fundWan: _nullableDouble(json['fund_wan']),
+        sealRatioPct: _nullableDouble(json['seal_ratio_pct']),
+        floatMvYi: _nullableDouble(json['float_mv_yi']),
+        turnoverRate: _nullableDouble(json['turnover_rate']),
+        amountWan: _nullableDouble(json['amount_wan']),
+        sealGrade: json['seal_grade']?.toString() ?? '',
+        sealGradeLabel: json['seal_grade_label']?.toString() ?? '',
+        setup: json['setup']?.toString() ?? '',
+        setupLabel: json['setup_label']?.toString() ?? '',
+        bias: json['bias']?.toString() ?? 'watch',
+        biasLabel: json['bias_label']?.toString() ?? '',
+        score: asInt(json['score']),
+        summary: json['summary']?.toString() ?? '',
+        auction: PlaybookAuction.fromJson(_playbookMap(json['auction'])),
+        scenarios: _playbookMaps(json['scenarios'])
+            .map(PlaybookScenario.fromJson)
+            .toList(),
+        levels: PlaybookLevels.fromJson(_playbookMap(json['levels'])),
+        odds: PlaybookOdds.fromJson(_playbookMap(json['odds'])),
+        risks: ((json['risks'] as List?) ?? [])
+            .map((e) => e.toString())
+            .toList(),
+      );
+}
+
+/// 明日打板预演计划快照：市场环境 + 全涨停池预案。
+class LimitUpPlaybookSnapshot {
+  LimitUpPlaybookSnapshot({
+    required this.available,
+    required this.date,
+    required this.nextLabel,
+    required this.source,
+    required this.fromEastmoney,
+    required this.note,
+    required this.market,
+    required this.plans,
+    required this.counts,
+  });
+
+  final bool available;
+  final String date;
+  final String nextLabel;
+  final String source;
+  final bool fromEastmoney;
+  final String note;
+  final PlaybookMarket market;
+  final List<PlaybookPlan> plans;
+  final Map<String, int> counts;
+
+  factory LimitUpPlaybookSnapshot.fromJson(Map<String, dynamic> json) {
+    final counts = <String, int>{};
+    _playbookMap(json['counts']).forEach((k, v) => counts[k] = asInt(v));
+    return LimitUpPlaybookSnapshot(
+      available: json['available'] == true,
+      date: dateLabel(json['date']),
+      nextLabel: json['next_label']?.toString() ?? '下一交易日',
+      source: json['source']?.toString() ?? 'local_daily',
+      fromEastmoney: json['from_eastmoney'] == true,
+      note: json['note']?.toString() ?? '',
+      market: PlaybookMarket.fromJson(_playbookMap(json['market'])),
+      plans: _playbookMaps(json['plans'])
+          .map(PlaybookPlan.fromJson)
+          .toList(),
+      counts: counts,
+    );
+  }
+
+  PlaybookPlan? planFor(String code) {
+    final c = code.split('.').first;
+    for (final p in plans) {
+      if (p.code == c) return p;
+    }
+    return null;
   }
 }

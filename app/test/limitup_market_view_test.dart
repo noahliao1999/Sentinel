@@ -27,7 +27,229 @@ class _FakeMarketRepo extends MarketRepository {
       {String? day, int history = 10, bool refresh = false}) async {
     return LimitUpTrackSnapshot.fromJson(trackSnapshotJson);
   }
+
+  @override
+  Future<LimitUpPlaybookSnapshot> limitUpPlaybook(
+      {String? day, String? code, bool refresh = false}) async {
+    return LimitUpPlaybookSnapshot.fromJson(playbookSnapshotJson);
+  }
 }
+
+Map<String, dynamic> _planJson({
+  required String code,
+  required String name,
+  required String bias,
+  required String biasLabel,
+  required String setupLabel,
+  required int boards,
+  required bool oddsOk,
+  Map<String, dynamic> extra = const {},
+}) =>
+    {
+      'code': code,
+      'ts_code': code.startsWith('6') ? '$code.SH' : '$code.SZ',
+      'name': name,
+      'industry': '元器件',
+      'close': 13.46,
+      'boards': boards,
+      'stat': boards >= 3 ? '9天5板' : '$boards板',
+      'one_word': false,
+      't_word': false,
+      'resume': false,
+      'open_times': 0,
+      'first_time': '09:30:00',
+      'last_time': '09:30:00',
+      'fund_wan': 3499.3,
+      'seal_ratio_pct': 0.46,
+      'float_mv_yi': 75.62,
+      'turnover_rate': 12.12,
+      'amount_wan': 91656.4,
+      'seal_grade': 'strong',
+      'seal_grade_label': '强封',
+      'setup': 'one_word_high',
+      'setup_label': setupLabel,
+      'bias': bias,
+      'bias_label': biasLabel,
+      'score': 5,
+      'summary': '$setupLabel·$biasLabel跟踪：竞价 ≥ +7.0% 且量能达标可等回封确认',
+      'auction': {
+        'strong_open_pct': 7.0,
+        'neutral_open_pct': 1.0,
+        'ref_amount_wan': 4582.8,
+        'watch': [
+          {
+            'label': '竞价涨幅',
+            'detail': '高开 ≥ +7.0% 为强；+1.0% ~ +7.0% 为平；< +1.0% 为弱',
+          },
+          {
+            'label': '竞价金额',
+            'detail': '≥ 4583 万（昨日成交额的 5%）为量能达标；缩量高开谨防冲高回落',
+          },
+          {
+            'label': '板块联动',
+            'detail': '元器件 今日涨停 2 只、最高 3 板，观察同板块个股竞价是否同步高开',
+          },
+          {
+            'label': '同梯队',
+            'detail': '昨日3板+ 2 只今日已实现：晋级率 0.0%、平均开盘 6.63%',
+          },
+          {
+            'label': '封板质量',
+            'detail': '一字板：竞价若继续一字则买不到，重点看开板换手后能否回封',
+          },
+        ],
+      },
+      'scenarios': [
+        {
+          'key': 'strong',
+          'label': '强势超预期',
+          'condition': '竞价高开 ≥ +7.0%、竞价额 ≥ 4583 万，且同板块未集体低开',
+          'hold': '继续持有：封板不动；冲高后放量开板且 15 分钟内不回封，减半仓',
+          'entry': '不追缩量一字/秒板；等开板换手后回封确认，或放量突破分时前高再打板',
+          'position': '≤2成',
+        },
+        {
+          'key': 'neutral',
+          'label': '符合预期',
+          'condition': '竞价在 +1.0% ~ +7.0%（平开/小幅高开），量能一般',
+          'hold': '持有观察：开盘不破昨收可继续拿；跌破分时均线且放量走弱减仓',
+          'entry': '观察开盘 30 分钟能否分歧转一致（放量上攻或回封）再轻仓；冲高回落不接',
+          'position': '≤1成',
+        },
+        {
+          'key': 'weak',
+          'label': '低于预期',
+          'condition': '竞价 < +1.0% 或竞价缩量、同板块集体低开',
+          'hold': '竞价或开盘反抽减仓/离场；跌破 12.79 元（-5%）止损，不补仓',
+          'entry': '放弃，不抄底、不接飞刀',
+          'position': '0成',
+        },
+      ],
+      'levels': {
+        'prev_close': 13.46,
+        'limit_up': 14.81,
+        'limit_down': 12.11,
+        'defense': 13.46,
+        'stop_loss': 12.79,
+        'stop_pct': -5.0,
+        'limit_ratio_pct': 10.0,
+      },
+      'odds': oddsOk
+          ? {
+              'available': true,
+              'prob_pct': 59.6,
+              'raw_rate_pct': 63.1,
+              'base_rate_pct': 21.9,
+              'sample_count': 160,
+              'level': '连板高度×封板形态×量能',
+              'ci_low_pct': 55.4,
+              'ci_high_pct': 70.2,
+              'sample_warning': false,
+            }
+          : {'available': false, 'note': '目标日之前没有可用于统计的历史封板样本'},
+      'risks': [
+        '一字板次日多高开，买点需等开板换手回封，谨防冲高回落',
+        '昨日3板+ 2 只晋级率仅 0.0%，高位接力赔率不佳',
+      ],
+      ...extra,
+    };
+
+final playbookSnapshotJson = {
+  'available': true,
+  'date': '2026-12-18',
+  'next_label': '下一交易日',
+  'source': 'eastmoney',
+  'from_eastmoney': true,
+  'note': '预演计划基于所选交易日收盘后的真实数据，不是预测也不构成投资建议。',
+  'market': {
+    'temperature': {
+      'available': true,
+      'score': 40.0,
+      'grade': '偏冷',
+      'grade_key': 'cool',
+      'change': -10.7,
+    },
+    'limit_up': 50,
+    'broken_up': 17,
+    'seal_rate': 74.6,
+    'max_board': 3,
+    'board_dist': {'1': 40, '2': 8, '3+': 2},
+    'prev_premium': {
+      'available': true,
+      'date': '2026-12-18',
+      'prev_date': '2026-12-17',
+      'avg_pct': 1.97,
+      'avg_open_pct': 3.31,
+      'red_rate': 58.0,
+      'promotion_rate': 22.0,
+      'broken_rate': 12.0,
+      'limit_down_rate': 2.0,
+      'big_drop_rate': 14.0,
+    },
+    'ladder': [
+      {
+        'key': '1',
+        'label': '首板',
+        'total': 42,
+        'promotion_rate': 21.4,
+        'avg_pct': 1.78,
+        'avg_open_pct': 3.0,
+        'red_rate': 55.0,
+      },
+      {
+        'key': '2',
+        'label': '2板',
+        'total': 6,
+        'promotion_rate': 33.3,
+        'avg_pct': 2.24,
+        'avg_open_pct': 4.34,
+        'red_rate': 66.7,
+      },
+      {
+        'key': '3+',
+        'label': '3板+',
+        'total': 2,
+        'promotion_rate': 0.0,
+        'avg_pct': 4.97,
+        'avg_open_pct': 6.63,
+        'red_rate': 100.0,
+      },
+    ],
+    'position': {
+      'cap': '≤2成',
+      'advice': '偏冷：仓位 ≤1~2 成，优先首板与低位，谨慎高位接力',
+    },
+    'summary': '市场温度 40.0·偏冷；今日封板率 74.6%；昨日涨停今日平均 1.97%、晋级率 22.0%。',
+  },
+  'counts': {'focus': 1, 'watch': 1, 'avoid': 1},
+  'plans': [
+    _planJson(
+        code: '002045',
+        name: '国光电器',
+        bias: 'focus',
+        biasLabel: '重点',
+        setupLabel: '一字高标',
+        boards: 3,
+        oddsOk: true),
+    _planJson(
+        code: '000586',
+        name: '汇源通信',
+        bias: 'watch',
+        biasLabel: '观察',
+        setupLabel: '高标连板',
+        boards: 3,
+        oddsOk: false),
+    _planJson(
+        code: '000002',
+        name: '弱封示例',
+        bias: 'avoid',
+        biasLabel: '回避',
+        setupLabel: '首板弱封',
+        boards: 1,
+        oddsOk: false,
+        extra: {'summary': '首板弱封·回避：封板或环境偏弱，仅作情绪观察，不参与接力'}),
+  ],
+};
 
 final trackSnapshotJson = {
   'available': true,
@@ -193,6 +415,7 @@ final snapshotJson = {
 Widget _app({
   void Function(dynamic, String)? onStockTap,
   void Function(dynamic, String)? onTrackTap,
+  void Function(String, String, String)? onPlaybookTap,
 }) =>
     MaterialApp(
       theme: AppTheme.dark,
@@ -208,6 +431,7 @@ Widget _app({
             onTrackTap: onTrackTap == null
                 ? null
                 : (item, day) => onTrackTap(item, day),
+            onPlaybookTap: onPlaybookTap,
           ),
         ),
       ),
@@ -439,5 +663,109 @@ void main() {
     await tester.pump();
     expect(tapped, isNotNull);
     expect(tappedDay, '2026-12-18');
+  });
+
+  testWidgets('明日预演：市场环境 + 竞价条件 + 三档情景 + 筛选与详情跳转', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    String? tappedCode;
+    String? tappedDay;
+    String? tappedName;
+
+    await tester.pumpWidget(_app(onPlaybookTap: (code, day, name) {
+      tappedCode = code;
+      tappedDay = day;
+      tappedName = name;
+    }));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('明日预演'));
+    await tester.pumpAndSettle();
+
+    // 市场环境条：温度 / 封板率 / 昨日涨停今日溢价 / 梯队晋级 / 仓位建议
+    expect(find.text('40.0 · 偏冷'), findsOneWidget);
+    expect(find.text('今日封板率'), findsOneWidget);
+    expect(find.text('74.6%'), findsOneWidget);
+    expect(find.text('昨日涨停今日'), findsOneWidget);
+    expect(find.text('+1.97%'), findsOneWidget);
+    expect(find.text('建议仓位'), findsOneWidget);
+    expect(find.text('≤2成'), findsWidgets);
+    expect(find.text('首板 21.4% · 42只'), findsOneWidget);
+    expect(find.text('3板+ 0.0% · 2只'), findsOneWidget);
+    expect(find.text('偏冷：仓位 ≤1~2 成，优先首板与低位，谨慎高位接力'), findsOneWidget);
+    expect(find.text('2026-12-18 收盘后 → 下一交易日'), findsOneWidget);
+
+    // 优先级筛选
+    expect(find.text('全部 3'), findsOneWidget);
+    expect(find.text('重点 1'), findsOneWidget);
+    expect(find.text('观察 1'), findsOneWidget);
+    expect(find.text('回避 1'), findsOneWidget);
+
+    // 默认选中重点股：左侧列表 + 右侧完整预案
+    expect(find.text('国光电器'), findsWidgets);
+    expect(find.text('重点 · 一字高标'), findsOneWidget);
+    expect(find.text('竞价观察'), findsOneWidget);
+    expect(find.text('强 ≥ +7.0%'), findsOneWidget);
+    expect(find.text('平 +1.0% ~ +7.0%'), findsOneWidget);
+    expect(find.text('弱 < +1.0%'), findsOneWidget);
+    expect(find.text('竞价额参考 ≥ 4583万'), findsOneWidget);
+    expect(find.text('高开 ≥ +7.0% 为强；+1.0% ~ +7.0% 为平；< +1.0% 为弱'), findsOneWidget);
+    expect(find.text('板块联动'), findsOneWidget);
+    expect(find.textContaining('观察同板块个股竞价是否同步高开'), findsOneWidget);
+
+    // 三档情景：条件 + 空仓/持仓动作 + 仓位
+    expect(find.text('情景预演'), findsOneWidget);
+    expect(find.text('强势超预期'), findsOneWidget);
+    expect(find.text('符合预期'), findsOneWidget);
+    expect(find.text('低于预期'), findsOneWidget);
+    expect(find.textContaining('空仓：不追缩量一字/秒板'), findsOneWidget);
+    expect(find.textContaining('持仓：继续持有：封板不动'), findsOneWidget);
+    expect(find.textContaining('空仓：放弃，不抄底'), findsOneWidget);
+    expect(find.textContaining('跌破 12.79 元（-5%）止损'), findsOneWidget);
+
+    // 关键价位 / 概率 / 风控
+    expect(find.text('关键价位'), findsOneWidget);
+    expect(find.text('14.81'), findsOneWidget);
+    expect(find.text('12.11'), findsOneWidget);
+    expect(find.text('12.79（-5%）'), findsOneWidget);
+    expect(find.text('次日再封概率'), findsOneWidget);
+    expect(find.textContaining('历史同特征 160 例'), findsOneWidget);
+    expect(find.text('风控提示'), findsOneWidget);
+    expect(find.textContaining('一字板次日多高开'), findsOneWidget);
+
+    // 切到「观察」：详情切换为汇源通信，无样本时降级提示
+    await tester.tap(find.text('观察 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('汇源通信'), findsWidgets);
+    expect(find.text('国光电器'), findsNothing);
+    expect(find.text('观察 · 高标连板'), findsOneWidget);
+    expect(find.text('目标日之前没有可用于统计的历史封板样本'), findsOneWidget);
+
+    // 点击详情标题名称跳转个股详情
+    await tester.tap(find.text('汇源通信').last);
+    await tester.pump();
+    expect(tappedCode, '000586.SZ');
+    expect(tappedDay, '2026-12-18');
+    expect(tappedName, '汇源通信');
+
+    // 切到「回避」
+    await tester.tap(find.text('回避 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('弱封示例'), findsWidgets);
+    expect(find.text('回避 · 首板弱封'), findsOneWidget);
+  });
+
+  testWidgets('明日预演窄窗口不溢出', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(720, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('明日预演'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('竞价观察'), findsOneWidget);
+    expect(find.text('情景预演'), findsOneWidget);
   });
 }
