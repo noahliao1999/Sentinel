@@ -31,8 +31,10 @@ Map<String, dynamic> distJson(List<String> dims) {
     'date': '2026-12-18',
     'dimensions': dims,
     'dimension_label': dims.isEmpty
-        ? '全样本基准'
+        ? '涨停封板基准'
         : dims.map((d) => names[d] ?? d).join(' + '),
+    'context': 'limit_up',
+    'context_label': '涨停封板',
     'feature': {
       'label': isEmotion ? '3板+' : (dims.isEmpty ? '全部' : '同档'),
       'value': isEmotion ? '连板 3 板' : '测试特征',
@@ -242,21 +244,21 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('详情页：涨幅分布涨跌分区，默认全样本，切换情绪面重新分析', (tester) async {
+  testWidgets('详情页：涨幅分布涨跌分区，默认同状态基准，切换情绪面重新分析', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1080, 1800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
 
-    // 分布卡存在，默认全样本；上涨/下跌左右分区
+    // 分布卡存在，默认按当日同状态（涨停封板）取基准；上涨/下跌左右分区
     expect(find.text('次日涨幅分布'), findsOneWidget);
-    expect(find.widgetWithText(FilterChip, '全样本'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, '涨停封板'), findsOneWidget);
     expect(find.text('上涨'), findsOneWidget);
     expect(find.text('下跌'), findsOneWidget);
     expect(find.text('封板'), findsOneWidget);
     expect(find.text('9%+跌停'), findsOneWidget);
-    expect(find.textContaining('全样本基准'), findsWidgets);
+    expect(find.textContaining('涨停封板基准'), findsWidgets);
 
     // 切换到情绪面 chip：同档 2891 例，重新拉数据
     await tester.tap(find.widgetWithText(FilterChip, '情绪面'));

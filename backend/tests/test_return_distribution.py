@@ -26,6 +26,8 @@ def _fake_frame(n_per_stock: int = 200) -> pd.DataFrame:
             "next_pct": pct, "pct5": float(i % 25 - 5),
             "vol_ratio": 1.0 + (i % 5) * 0.4,
             "boards": (i % 4) + 1, "one_word": False, "t_word": False,
+            "sealed_up": True, "touch_up": True,
+            "sealed_down": False, "touch_down": False,
         })
     return pd.DataFrame(rows)
 
@@ -43,6 +45,28 @@ def test_buckets_partition_and_up_down_sum():
     assert abs(sum(b["prob_pct"] for b in down["buckets"]) - down["prob_pct"]) < 0.2
     assert up["buckets"][-1]["label"] == "封板"
     assert down["buckets"][-1]["label"] == "9%+跌停"
+
+
+def test_same_state_context_filters_history():
+    """目标股当日封板/炸板时，样本只取同状态历史，不用全市场 50/50 基准。"""
+    d = _fake_frame()
+    d["sealed_up"] = [i % 10 < 8 for i in range(len(d))]
+    d["touch_up"] = True
+    target = d[d["trade_date"] == "2026-07-01"].iloc[0]  # i=181, 封板
+    assert bool(target["sealed_up"])
+    with patch.object(rd, "_sample_frame", return_value=d):
+        sealed = rd.distribution("000001", date(2026, 7, 1), [])
+    assert sealed["context"] == "limit_up"
+    assert sealed["context_label"] == "涨停封板"
+    assert sealed["samples"] == sealed["total_samples"] < len(d)
+    assert "同状态真实样本" in sealed["note"]
+
+    broken_day = d[d["trade_date"] == "2026-07-08"].iloc[0]  # i=188, 炸板
+    assert not bool(broken_day["sealed_up"]) and bool(broken_day["touch_up"])
+    with patch.object(rd, "_sample_frame", return_value=d):
+        broken = rd.distribution("000001", date(2026, 7, 8), [])
+    assert broken["context"] == "broken_up"
+    assert broken["total_samples"] < sealed["total_samples"]
 
 
 def test_dimension_combos_and_relax_fallback():

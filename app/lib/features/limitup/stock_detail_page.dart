@@ -831,7 +831,9 @@ class _DistributionCardState extends State<_DistributionCard> {
           spacing: 8,
           children: [
             FilterChip(
-              label: const Text('全样本'),
+              label: Text(data?.contextLabel.isNotEmpty == true
+                  ? data!.contextLabel
+                  : '同状态'),
               selected: _selected.isEmpty,
               showCheckmark: false,
               visualDensity: VisualDensity.compact,
@@ -883,7 +885,7 @@ class _DistributionCardState extends State<_DistributionCard> {
                 Expanded(
                   child: Text(
                     '${data.dimensionLabel} · ${data.featureLabel}（${data.featureValue}）'
-                    ' · 全样本 ${data.totalSamples} 例',
+                    ' · 基准样本 ${data.totalSamples} 例',
                     style: const TextStyle(fontSize: 11, color: AppColors.inkSoft),
                   ),
                 ),
@@ -894,7 +896,7 @@ class _DistributionCardState extends State<_DistributionCard> {
             const SizedBox(height: 8),
             NoticeBanner(
               text: data.shrunk
-                  ? '该组合同档样本不足 60 例，已回退全样本基准。'
+                  ? '该组合同档样本不足 60 例，已回退${data.contextLabel}基准。'
                   : '组合样本不足，已放宽 ${data.relaxed} 个维度约束。',
               color: AppColors.warn,
             ),
@@ -911,6 +913,7 @@ class _DistributionCardState extends State<_DistributionCard> {
                     base: data.up?.basePct ?? 0,
                     buckets: data.up?.buckets ?? [],
                     isUp: true,
+                    baseLabel: data.contextLabel,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -921,6 +924,7 @@ class _DistributionCardState extends State<_DistributionCard> {
                     base: data.down?.basePct ?? 0,
                     buckets: data.down?.buckets ?? [],
                     isUp: false,
+                    baseLabel: data.contextLabel,
                   ),
                 ),
               ],
@@ -941,6 +945,7 @@ class _DistributionCardState extends State<_DistributionCard> {
     required double base,
     required List<ReturnBucket> buckets,
     required bool isUp,
+    required String baseLabel,
   }) {
     final color = isUp ? AppColors.up : AppColors.down;
     return Container(
@@ -967,7 +972,7 @@ class _DistributionCardState extends State<_DistributionCard> {
             ],
           ),
           const SizedBox(height: 2),
-          Text('全样本基准 ${base.toStringAsFixed(1)}%',
+          Text('$baseLabel基准 ${base.toStringAsFixed(1)}%',
               style: const TextStyle(fontSize: 10, color: AppColors.muted)),
           const SizedBox(height: 12),
           ...buckets.map((b) => _bucketRow(b, isUp)),

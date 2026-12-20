@@ -88,7 +88,8 @@ def _flags(df: pd.DataFrame, names: dict[str, str]) -> dict[str, np.ndarray]:
     t_word = sealed_up & (np.abs(op - hi) < 0.005) & (hi - lo > 0.005)
     return {
         "up_lim": up, "touch_up": touch_up, "sealed_up": sealed_up,
-        "sealed_down": sealed_down, "one_word": one_word, "t_word": t_word,
+        "down_lim": down, "touch_down": touch_down, "sealed_down": sealed_down,
+        "one_word": one_word, "t_word": t_word,
     }
 
 

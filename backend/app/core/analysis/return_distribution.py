@@ -1,8 +1,11 @@
 """个股次日涨幅分布：上涨 / 下跌分开，各含阶段档位与封板。
 
 用途：详情页从「资金面 / 技术面 / 情绪面」多维度组合视角重新分析同一只票。
+- 同状态基准：目标股当日涨停封板/涨停炸板/跌停封板/跌停炸板时，样本限定为历史上
+  处于同一状态的股票（次日结局已知）。全市场涨跌本就接近 50/50，直接用全样本
+  会掩盖「涨停后次日偏强、炸板/跌停后次日偏弱」的真实差异。
 - 可单选或多选维度组合：组合时按 AND 同时满足该股在各维度的同档条件筛选历史样本，
-  并与全样本基准对比；组合样本不足时逐级放宽，避免小样本失真。
+  并与同状态基准对比；组合样本不足时逐级放宽，避免小样本失真。
 - 上涨侧：0-3% / 3-5% / 5-7% / 7-9% / 9%+未封 / 封板；
   下跌侧：0~-3% / 3~5% / 5~7% / 7~9% / 9%+跌停（按跌幅绝对值分档）。
 - 全部分布求和为 100%，上涨/下跌各自给出总概率。
@@ -41,6 +44,7 @@ def _sample_frame(target_iso: str, lookback_days: int) -> pd.DataFrame:
     cols = [c for c in (
         "ts_code", "trade_date", "pct_chg", "next_sealed",
         "vol_ratio", "boards", "one_word", "t_word",
+        "sealed_up", "touch_up", "touch_down", "sealed_down",
     ) if c in df.columns]
     if df.empty or "ts_code" not in cols:
         return pd.DataFrame()
@@ -106,6 +110,47 @@ def _emotion_bucket(v) -> str:
     return "首板" if n <= 1 else ("2板" if n == 2 else "3板+")
 
 
+# 同状态样本：目标股当日是涨停封板/炸板/跌停封板/炸板时，
+# 只统计历史上处于同一种状态、且次日结局已知的股票样本。
+# 否则用全市场样本（50/50 基准）会掩盖「涨停后次日偏强、跌停后次日偏弱」的真实差异。
+CONTEXT_LABELS = {
+    "limit_up": "涨停封板",
+    "broken_up": "涨停炸板",
+    "limit_down": "跌停封板",
+    "broken_down": "跌停炸板",
+    "all": "全市场",
+}
+
+
+def _context_of(row: pd.Series) -> str:
+    if row.get("sealed_up", False):
+        return "limit_up"
+    if row.get("sealed_down", False):
+        return "limit_down"
+    if row.get("touch_up", False):
+        return "broken_up"
+    if row.get("touch_down", False):
+        return "broken_down"
+    return "all"
+
+
+def _context_mask(s: pd.DataFrame, context: str):
+    """同状态样本的布尔掩码；缺列时退化为全样本。"""
+    if context not in ("limit_up", "broken_up", "limit_down", "broken_down"):
+        return pd.Series(True, index=s.index)
+    if "sealed_up" not in s.columns:
+        return pd.Series(True, index=s.index)
+    sealed_up = s["sealed_up"].fillna(False).astype(bool)
+    if context == "limit_up":
+        return sealed_up
+    if context == "broken_up":
+        return s.get("touch_up", pd.Series(False, index=s.index)).fillna(False).astype(bool) & ~sealed_up
+    sealed_down = s.get("sealed_down", pd.Series(False, index=s.index)).fillna(False).astype(bool)
+    if context == "limit_down":
+        return sealed_down
+    return s.get("touch_down", pd.Series(False, index=s.index)).fillna(False).astype(bool) & ~sealed_down
+
+
 def _wilson(hits: int, n: int) -> tuple[float, float]:
     if n <= 0:
         return 0.0, 100.0
@@ -166,11 +211,21 @@ def distribution(code: str, day, dimensions=None, lookback_days: int = 420) -> d
         return {"available": False, "note": "该股在目标日无行情"}
     row = cur.iloc[0]
 
-    # 样本：目标日之前、次日涨幅已知（不分池，统计全体）
+    # 样本：目标日之前、次日涨幅已知；按目标股当日的涨跌停状态限定同状态样本。
+    # 例：涨停封板股只与历史上涨停封板股比较，避免全市场 50/50 基准淹没真实差异。
+    context = _context_of(row)
+    context_label = CONTEXT_LABELS[context]
     s = d[d["trade_date"] < day_iso].copy()
     s = s[s["next_pct"].notna() & s["next_sealed"].notna()]
     if s.empty:
         return {"available": False, "note": "目标日之前没有可用的历史样本"}
+    state_fallback = False
+    if context != "all":
+        same = s[_context_mask(s, context)]
+        if same.empty:
+            state_fallback = True
+        else:
+            s = same
     s["bucket"] = _bucket_array(s)
 
     base_total = len(s)
@@ -219,17 +274,24 @@ def distribution(code: str, day, dimensions=None, lookback_days: int = 420) -> d
     down_base = round(sum(r["base_pct"] for r in down_rows), 1)
     hi, lo = _wilson(int(counts.get("封板", 0)), n)
 
-    label = " + ".join(f["name"] for f in features) if features else "全样本基准"
-    view = " + ".join(f"{f['name']}·{f['label']}" for f in features) if features else "全样本基准"
+    label = (" + ".join(f["name"] for f in features) if features
+             else f"{context_label}基准")
+    view = (" + ".join(f"{f['name']}·{f['label']}" for f in features)
+            if features else f"{context_label}基准")
+    state_note = (f"目标股当日为{context_label}，统计目标日之前 {base_total} 个同状态真实样本"
+                  if context != "all"
+                  else f"目标股当日无涨跌停状态，统计目标日之前 {base_total} 个全市场真实样本")
     notes = [
-        f"基于目标日之前 {base_total} 个真实历史样本，统计次日涨幅落入各区间的频率。",
+        f"{state_note}的次日涨幅分布。",
         f"视角：{view}（{'；'.join(f['value'] for f in features)}），同档样本 {len(s[combined])} 例。"
-        if features else "视角：全样本基准。",
+        if features else f"视角：{context_label}基准，不做维度筛选。",
     ]
+    if state_fallback:
+        notes.append("该状态的同档历史样本不足，已回退全市场样本。")
     if relaxed:
         notes.append(f"组合样本不足 {SAMPLE_WARN} 例，已放宽 {relaxed} 个维度约束。")
     if shrunk:
-        notes.append(f"同档样本不足 {SAMPLE_WARN} 例，已回退全市场基准，避免小样本失真。")
+        notes.append(f"同档样本不足 {SAMPLE_WARN} 例，已回退{context_label}基准，避免小样本失真。")
     notes.append("上涨与下跌互斥穷尽；封板单列一档；历史经验频率非预测，不构成投资建议。")
 
     return {
@@ -239,9 +301,12 @@ def distribution(code: str, day, dimensions=None, lookback_days: int = 420) -> d
         "dimensions": dims,
         "dimension": dims[0] if len(dims) == 1 else ("all" if not dims else "combo"),
         "dimension_label": label,
+        "context": context,
+        "context_label": context_label,
         "feature": {
-            "label": " + ".join(f["label"] for f in features) if features else "全部",
-            "value": "；".join(f["value"] for f in features) if features else "不筛选，全市场历史样本",
+            "label": " + ".join(f["label"] for f in features) if features else context_label,
+            "value": ("；".join(f["value"] for f in features) if features
+                      else f"不筛选，{context_label}股票的历史样本"),
         },
         "features": features,
         "samples": n,

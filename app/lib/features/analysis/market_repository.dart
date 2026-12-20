@@ -104,6 +104,7 @@ class ReturnDistribution {
     required this.note,
     this.ciLowPct,
     this.ciHighPct,
+    this.contextLabel = '',
   });
 
   final bool available;
@@ -111,6 +112,7 @@ class ReturnDistribution {
   final String date;
   final List<String> dimensions;
   final String dimensionLabel;
+  final String contextLabel;
   final String featureLabel;
   final String featureValue;
   final List<ReturnFeature> features;
@@ -145,6 +147,7 @@ class ReturnDistribution {
           .where((e) => e.isNotEmpty)
           .toList(),
       dimensionLabel: json['dimension_label']?.toString() ?? '',
+      contextLabel: json['context_label']?.toString() ?? '',
       featureLabel: feat['label']?.toString() ?? '',
       featureValue: feat['value']?.toString() ?? '',
       features: ((json['features'] as List?) ?? [])
