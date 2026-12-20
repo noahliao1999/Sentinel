@@ -6,8 +6,9 @@
   会有不同分布，样本少时自动向市场基准靠拢，不会因几例样本乱跳。
 - 市场基准视角（scope=market）：只用同状态全市场样本，便于对照；同状态股票数值相同
   是统计口径本身决定的，不代表取数错误。
-- 可单选或多选维度组合：组合时按 AND 同时满足该股在各维度的同档条件筛选历史样本，
-  并与同状态基准对比；组合样本不足时逐级放宽，避免小样本失真。
+- 可单选或多选维度组合：组合时按 AND 同时满足该股在各维度的同档条件筛选历史样本；
+  个股视角同档满 3 例即保留该维度差异（市场基准仍用 60 例门槛），不足时逐级放宽再回退；
+  平滑强度按个股样本量自适应（个股占约 2/3），避免维度切换后都回退成同一个数。
 - 上涨侧：0-3% / 3-5% / 5-7% / 7-9% / 9%+未封 / 封板；
   下跌侧：0~-3% / 3~5% / 5~7% / 7~9% / 9%+跌停（按跌幅绝对值分档）。
 - 全部分布求和为 100%，上涨/下跌各自给出总概率。
@@ -34,8 +35,19 @@ DIM_LABELS = {
     "fund": "资金面", "tech": "技术面", "emotion": "情绪面",
 }
 SAMPLE_WARN = 60
-# 个股历史样本的主观先验强度：相当于先给市场基准 40 例，样本少时自动向基准靠拢。
-STOCK_PRIOR_STRENGTH = 40.0
+# 个股历史同状态样本本就少（涨停票常只有十几例），维度筛选不能套用市场的 60 例门槛，
+# 否则每个维度都会回退成同一组样本，看起来像没筛选。个股同档有 3 例即可保留差异。
+STOCK_DIM_MIN = 3
+# 个股样本 : 市场先验 ≈ 1 : 0.45，个股自身占约 2/3；小样本时先验不低于 3 例避免极端乱跳，
+# 大样本时先验封顶 15 例，保证个股自身数据始终主导，不会被市场基准淹成同一个数。
+STOCK_PRIOR_RATIO = 0.45
+STOCK_PRIOR_MIN = 3.0
+STOCK_PRIOR_MAX = 15.0
+
+
+def _stock_prior_strength(n: int) -> float:
+    """个股样本量自适应先验强度：样本越少先验越轻，但始终保留个股自身差异。"""
+    return round(max(STOCK_PRIOR_MIN, min(STOCK_PRIOR_MAX, n * STOCK_PRIOR_RATIO)), 2)
 
 
 @lru_cache(maxsize=2)
@@ -190,20 +202,20 @@ def _normalize_dims(dimensions) -> list[str]:
     return [d for d in raw if d in DIMENSIONS]
 
 
-def _select_mask(combos, frame: pd.DataFrame):
-    """AND 组合筛选；样本不足时从后往前放宽，返回 (mask, n, 放宽数, 保留维数)。"""
+def _select_mask(combos, frame: pd.DataFrame, min_samples: int = SAMPLE_WARN):
+    """AND 组合筛选；样本不足 min_samples 时从后往前放宽，返回 (mask, n, 放宽数, 保留维数)。"""
     combined = combos[0] if combos else pd.Series(True, index=frame.index)
     for extra in combos[1:]:
         combined = combined & extra
     n = int(combined.sum())
     relaxed = 0
     kept = len(combos)
-    if n < SAMPLE_WARN and len(combos) > 1:
+    if n < min_samples and len(combos) > 1:
         for k in range(len(combos) - 1, 0, -1):
             cand = combos[0]
             for extra in combos[1:k]:
                 cand = cand & extra
-            if int(cand.sum()) >= SAMPLE_WARN:
+            if int(cand.sum()) >= min_samples:
                 combined, n, relaxed, kept = cand, int(cand.sum()), len(combos) - k, k
                 break
     return combined, n, relaxed, kept
@@ -291,22 +303,22 @@ def distribution(code: str, day, dimensions=None, lookback_days: int = 420,
         base_combos.append(b_mask)
         market_combos.append(m_mask)
 
-    use_mask, n, relaxed, kept = _select_mask(base_combos, base)
-    prior_mask, prior_n, _, _ = _select_mask(market_combos[:kept], market)
+    # 个股视角用低门槛（同状态样本本就只有十几例），市场基准仍用 60 例门槛。
+    dim_min = STOCK_DIM_MIN if want_stock else SAMPLE_WARN
+    use_mask, n, relaxed, kept = _select_mask(base_combos, base, dim_min)
+    # 市场先验按保留下来的维度同档取，市场样本充足，仍用市场门槛。
+    prior_mask, prior_n, _, _ = _select_mask(market_combos[:kept], market, SAMPLE_WARN)
+
     shrunk = False
-    stock_fallback = want_stock and n == 0
-    if stock_fallback:
-        use, n = market[prior_mask], prior_n
-        effective_stock, strength = False, 0.0
-        if prior_n < SAMPLE_WARN:
-            use, n, shrunk = market, len(market), True
-            prior_mask, prior_n = pd.Series(True, index=market.index), len(market)
+    stock_fallback = scope == "stock" and stock.empty
+    if want_stock and n < STOCK_DIM_MIN:
+        # 个股同档样本不足 3 例：回退该股全部同状态样本，维度不再区分。
+        use, n = base, len(base)
+        prior_mask, prior_n = pd.Series(True, index=market.index), len(market)
+        strength, effective_stock, shrunk, relaxed = _stock_prior_strength(n), True, True, 0
     elif want_stock:
         use = base[use_mask]
-        effective_stock, strength = True, STOCK_PRIOR_STRENGTH
-        if n < SAMPLE_WARN:
-            use, n, shrunk = base, len(base), True
-            prior_mask, prior_n = pd.Series(True, index=market.index), len(market)
+        strength, effective_stock = _stock_prior_strength(n), True
     else:
         use = market[use_mask]
         effective_stock, strength = False, 0.0
@@ -342,8 +354,9 @@ def distribution(code: str, day, dimensions=None, lookback_days: int = 420,
         if features else f"视角：{scope_label}，不做维度筛选。",
     ]
     if effective_stock:
+        weight = round(n / (n + strength) * 100) if n + strength else 0
         notes.append(f"以该股自身历史样本 {len(stock)} 例为主，用{context_label}市场样本 "
-                     f"{prior_n} 例平滑；样本越少越接近市场基准。")
+                     f"{prior_n} 例平滑（本次个股权重约 {weight}%），保留个股自身差异。")
     elif stock_fallback:
         notes.append("该股在该状态没有历史样本，已回退市场同状态样本。")
     if state_fallback:

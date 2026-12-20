@@ -1057,7 +1057,7 @@ class _DistributionCardState extends State<_DistributionCard> {
             const SizedBox(height: 8),
             NoticeBanner(
               text: data.shrunk
-                  ? '该组合同档样本不足 60 例，已回退'
+                  ? '该组合同档样本不足${data.scopeLabel == '个股历史' ? ' 3 ' : ' 60 '}例，已回退'
                       '${data.scopeLabel.isNotEmpty ? data.scopeLabel : data.contextLabel}。'
                   : '组合样本不足，已放宽 ${data.relaxed} 个维度约束。',
               color: AppColors.warn,

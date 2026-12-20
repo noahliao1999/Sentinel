@@ -107,6 +107,41 @@ def test_same_state_context_filters_history():
     assert broken["total_samples"] < sealed["total_samples"]
 
 
+def _stock_dim_frame() -> pd.DataFrame:
+    """同一只票：资金面档位与次日结局强相关，技术面不区分，验证维度切换产生差异。"""
+    rows = []
+    base = date(2026, 1, 1)
+    for i in range(61):  # 60 例历史 + 1 例目标日
+        vol = 2.0 if i % 2 == 0 else 1.0  # 放量 / 温和
+        up = i % 2 == 0
+        rows.append({
+            "ts_code": "000001.SZ", "trade_date": (base + timedelta(days=i)).isoformat(),
+            "pct_chg": 9.9, "next_pct": 12.0 if up else -3.0,
+            "next_sealed": up, "vol_ratio": vol, "pct5": 10.0, "boards": 1,
+            "one_word": False, "t_word": False, "sealed_up": True, "touch_up": True,
+            "sealed_down": False, "touch_down": False,
+        })
+    return pd.DataFrame(rows)
+
+
+def test_stock_scope_dimensions_change_distribution():
+    """个股视角下资金面/技术面必须按个股历史同档重算，不能都回退成同一个数。"""
+    d = _stock_dim_frame()
+    day = date(2026, 3, 2)
+    with patch.object(rd, "_sample_frame", return_value=d):
+        plain = rd.distribution("000001", day, [])
+        fund = rd.distribution("000001", day, ["fund"])
+        tech = rd.distribution("000001", day, ["tech"])
+        combo = rd.distribution("000001", day, ["fund", "tech"])
+    assert plain["stock_samples"] == 60
+    assert fund["smoothed"] and fund["shrunk"] is False
+    assert fund["samples"] == 30  # 放量同档 30 例，不再被 60 例门槛回退
+    assert tech["samples"] == 60
+    assert fund["up"]["prob_pct"] > plain["up"]["prob_pct"] + 10
+    assert fund["up"]["prob_pct"] > tech["up"]["prob_pct"] + 10
+    assert combo["samples"] <= fund["samples"]
+
+
 def test_dimension_combos_and_relax_fallback():
     d = _fake_frame()
     with patch.object(rd, "_sample_frame", return_value=d):
@@ -119,12 +154,13 @@ def test_dimension_combos_and_relax_fallback():
     assert len(combo["features"]) == 2
     assert len(all_dims["features"]) == 3
 
-    # 极小样本：目标日行 + 少量历史（组合不足 60），逐级放宽后回退全样本
+    # 市场基准口径极小样本：目标日行 + 少量历史（组合不足 60），逐级放宽后回退全样本
     target_row = d[d["trade_date"] == "2026-07-01"]
     assert not target_row.empty
     tiny = pd.concat([d.head(30), target_row], ignore_index=True)
     with patch.object(rd, "_sample_frame", return_value=tiny):
-        small = rd.distribution("000001", date(2026, 7, 1), ["emotion", "fund"], lookback_days=100)
+        small = rd.distribution("000001", date(2026, 7, 1), ["emotion", "fund"],
+                                scope="market", lookback_days=100)
     assert small["available"] and small["shrunk"] is True
     assert "回退" in small["note"]
 
