@@ -66,9 +66,10 @@ class MarketRepository {
   }
 
   /// 次日涨幅分布：可按资金/技术/情绪维度单选或多选组合同档重算。
-  /// dimensions 为空表示全样本。
+  /// scope=stock 默认按该股自身历史同状态样本；market 为同状态全市场基准。
   Future<ReturnDistribution> returnDistribution(String code, String day,
-      {List<String> dimensions = const [], int lookback = 420}) async {
+      {List<String> dimensions = const [], int lookback = 420,
+      String scope = 'stock'}) async {
     final dims = dimensions.where((d) => d.isNotEmpty).toList();
     final data = await _api.get('/api/v1/analysis/stock/return-distribution', query: {
       'code': code,
@@ -78,6 +79,7 @@ class MarketRepository {
       else
         'dimensions': dims.join(','),
       'lookback': '$lookback',
+      'scope': scope,
     });
     return ReturnDistribution.fromJson(_asMap(data));
   }
@@ -137,6 +139,9 @@ class ReturnDistribution {
     this.ciLowPct,
     this.ciHighPct,
     this.contextLabel = '',
+    this.scopeLabel = '',
+    this.stockSamples = 0,
+    this.smoothed = false,
   });
 
   final bool available;
@@ -145,6 +150,9 @@ class ReturnDistribution {
   final List<String> dimensions;
   final String dimensionLabel;
   final String contextLabel;
+  final String scopeLabel;
+  final int stockSamples;
+  final bool smoothed;
   final String featureLabel;
   final String featureValue;
   final List<ReturnFeature> features;
@@ -180,6 +188,9 @@ class ReturnDistribution {
           .toList(),
       dimensionLabel: json['dimension_label']?.toString() ?? '',
       contextLabel: json['context_label']?.toString() ?? '',
+      scopeLabel: json['scope_label']?.toString() ?? '',
+      stockSamples: asInt(json['stock_samples']),
+      smoothed: json['smoothed'] == true,
       featureLabel: feat['label']?.toString() ?? '',
       featureValue: feat['value']?.toString() ?? '',
       features: ((json['features'] as List?) ?? [])

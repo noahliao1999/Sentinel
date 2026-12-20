@@ -15,10 +15,14 @@ class _FakeRepo extends MarketRepository {
     return StockDetail.fromJson(detailJson);
   }
 
+  String lastScope = 'stock';
+
   @override
   Future<ReturnDistribution> returnDistribution(String code, String day,
-      {List<String> dimensions = const [], int lookback = 420}) async {
-    return ReturnDistribution.fromJson(distJson(dimensions));
+      {List<String> dimensions = const [], int lookback = 420,
+      String scope = 'stock'}) async {
+    lastScope = scope;
+    return ReturnDistribution.fromJson(distJson(dimensions, scope));
   }
 
   @override
@@ -35,17 +39,23 @@ class _FakeRepo extends MarketRepository {
   }
 }
 
-Map<String, dynamic> distJson(List<String> dims) {
+Map<String, dynamic> distJson(List<String> dims, [String scope = 'stock']) {
   final names = {'fund': '资金面', 'tech': '技术面', 'emotion': '情绪面'};
   final isEmotion = dims.contains('emotion');
+  final isStock = scope == 'stock';
+  final scopeLabel = isStock ? '个股历史' : '涨停封板基准';
   return {
     'available': true,
     'code': '002045.SZ',
     'date': '2026-12-18',
     'dimensions': dims,
     'dimension_label': dims.isEmpty
-        ? '涨停封板基准'
+        ? scopeLabel
         : dims.map((d) => names[d] ?? d).join(' + '),
+    'scope': scope,
+    'scope_label': scopeLabel,
+    'stock_samples': 20,
+    'smoothed': isStock,
     'context': 'limit_up',
     'context_label': '涨停封板',
     'feature': {
@@ -56,13 +66,13 @@ Map<String, dynamic> distJson(List<String> dims) {
         .map((d) => {'dim': d, 'name': names[d] ?? d,
               'label': isEmotion ? '3板+' : '同档', 'value': '测试特征'})
         .toList(),
-    'samples': isEmotion ? 2891 : (dims.length > 1 ? 15888 : 2588857),
-    'total_samples': 2588857,
+    'samples': isEmotion ? 2891 : (dims.length > 1 ? 15888 : 34675),
+    'total_samples': 34675,
     'shrunk': false,
     'relaxed': 0,
     'up': {
-      'prob_pct': isEmotion ? 67.2 : 50.2,
-      'base_pct': 50.2,
+      'prob_pct': isEmotion ? 67.2 : (isStock ? 53.9 : 58.5),
+      'base_pct': 58.5,
       'buckets': [
         {'label': '0-3%', 'prob_pct': 8.6, 'base_pct': 38.5, 'samples': 1},
         {'label': '3-5%', 'prob_pct': 5.1, 'base_pct': 6.3, 'samples': 1},
@@ -73,8 +83,8 @@ Map<String, dynamic> distJson(List<String> dims) {
       ],
     },
     'down': {
-      'prob_pct': isEmotion ? 32.9 : 49.7,
-      'base_pct': 49.7,
+      'prob_pct': isEmotion ? 32.9 : (isStock ? 46.1 : 41.4),
+      'base_pct': 41.4,
       'buckets': [
         {'label': '0~-3%', 'prob_pct': 20.1, 'base_pct': 30.0, 'samples': 1},
         {'label': '3~5%', 'prob_pct': 8.0, 'base_pct': 12.0, 'samples': 1},
@@ -257,23 +267,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('详情页：涨幅分布涨跌分区，默认同状态基准，切换情绪面重新分析', (tester) async {
+  testWidgets('详情页：涨幅分布默认个股历史，可切市场基准并叠加情绪面', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1080, 1800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    await tester.pumpWidget(_app());
+    final repo = _FakeRepo();
+    await tester.pumpWidget(_app(repository: repo));
     await tester.pumpAndSettle();
 
-    // 分布卡存在，默认按当日同状态（涨停封板）取基准；上涨/下跌左右分区
+    // 默认个股视角：同一只票用自己的历史样本，不再是所有涨停票共用的 58.5%
     expect(find.text('次日涨幅分布'), findsOneWidget);
-    expect(find.widgetWithText(FilterChip, '涨停封板'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, '个股历史'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, '涨停封板基准'), findsOneWidget);
     expect(find.text('上涨'), findsOneWidget);
     expect(find.text('下跌'), findsOneWidget);
     expect(find.text('封板'), findsOneWidget);
     expect(find.text('9%+跌停'), findsOneWidget);
-    expect(find.textContaining('涨停封板基准'), findsWidgets);
+    expect(find.text('53.9%'), findsOneWidget);
+    expect(repo.lastScope, 'stock');
 
-    // 切换到情绪面 chip：同档 2891 例，重新拉数据
+    // 切到市场基准：回到原来的同状态全市场口径，用于对照
+    await tester.tap(find.widgetWithText(FilterChip, '涨停封板基准'));
+    await tester.pumpAndSettle();
+    expect(repo.lastScope, 'market');
+    expect(find.text('58.5%'), findsOneWidget);
+
+    // 切回个股，再叠加情绪面：同档 2891 例，重新拉数据
+    await tester.tap(find.widgetWithText(FilterChip, '个股历史'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilterChip, '情绪面'));
     await tester.pumpAndSettle();
     expect(find.textContaining('同档 2891 例'), findsOneWidget);

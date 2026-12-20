@@ -1,9 +1,11 @@
 """个股次日涨幅分布：上涨 / 下跌分开，各含阶段档位与封板。
 
 用途：详情页从「资金面 / 技术面 / 情绪面」多维度组合视角重新分析同一只票。
-- 同状态基准：目标股当日涨停封板/涨停炸板/跌停封板/跌停炸板时，样本限定为历史上
-  处于同一状态的股票（次日结局已知）。全市场涨跌本就接近 50/50，直接用全样本
-  会掩盖「涨停后次日偏强、炸板/跌停后次日偏弱」的真实差异。
+- 默认个股视角（scope=stock）：先用目标股当日的涨跌停状态限定同状态样本，再以该股
+  自身历史同状态样本为主，叠加全市场同状态样本作为贝叶斯先验平滑。这样不同股票
+  会有不同分布，样本少时自动向市场基准靠拢，不会因几例样本乱跳。
+- 市场基准视角（scope=market）：只用同状态全市场样本，便于对照；同状态股票数值相同
+  是统计口径本身决定的，不代表取数错误。
 - 可单选或多选维度组合：组合时按 AND 同时满足该股在各维度的同档条件筛选历史样本，
   并与同状态基准对比；组合样本不足时逐级放宽，避免小样本失真。
 - 上涨侧：0-3% / 3-5% / 5-7% / 7-9% / 9%+未封 / 封板；
@@ -32,6 +34,8 @@ DIM_LABELS = {
     "fund": "资金面", "tech": "技术面", "emotion": "情绪面",
 }
 SAMPLE_WARN = 60
+# 个股历史样本的主观先验强度：相当于先给市场基准 40 例，样本少时自动向基准靠拢。
+STOCK_PRIOR_STRENGTH = 40.0
 
 
 @lru_cache(maxsize=2)
@@ -186,19 +190,61 @@ def _normalize_dims(dimensions) -> list[str]:
     return [d for d in raw if d in DIMENSIONS]
 
 
+def _select_mask(combos, frame: pd.DataFrame):
+    """AND 组合筛选；样本不足时从后往前放宽，返回 (mask, n, 放宽数, 保留维数)。"""
+    combined = combos[0] if combos else pd.Series(True, index=frame.index)
+    for extra in combos[1:]:
+        combined = combined & extra
+    n = int(combined.sum())
+    relaxed = 0
+    kept = len(combos)
+    if n < SAMPLE_WARN and len(combos) > 1:
+        for k in range(len(combos) - 1, 0, -1):
+            cand = combos[0]
+            for extra in combos[1:k]:
+                cand = cand & extra
+            if int(cand.sum()) >= SAMPLE_WARN:
+                combined, n, relaxed, kept = cand, int(cand.sum()), len(combos) - k, k
+                break
+    return combined, n, relaxed, kept
+
+
 def _bucket_rows(counts: pd.Series, labels: list[str], n: int,
-                 base_counts: pd.Series, base_total: int) -> list[dict]:
-    return [{
-        "label": b,
-        "prob_pct": round(int(counts.get(b, 0)) / n * 100, 1) if n else 0.0,
-        "base_pct": round(int(base_counts.get(b, 0)) / base_total * 100, 1) if base_total else 0.0,
-        "samples": int(counts.get(b, 0)),
-    } for b in labels]
+                 base_counts: pd.Series, base_total: int,
+                 prior_counts: pd.Series | None = None,
+                 prior_n: int = 0, strength: float = 0.0) -> list[dict]:
+    """个股样本 + 市场先验平滑；strength=0 时退化为纯频率。"""
+    smooth = prior_counts is not None and prior_n > 0 and strength > 0
+    den = n + strength if smooth else n
+    rows = []
+    for b in labels:
+        hits = int(counts.get(b, 0))
+        if den > 0:
+            if smooth:
+                p = (hits + strength * int(prior_counts.get(b, 0)) / prior_n) / den
+            else:
+                p = hits / n
+        else:
+            p = 0.0
+        rows.append({
+            "label": b,
+            "prob_pct": round(p * 100, 1),
+            "base_pct": round(int(base_counts.get(b, 0)) / base_total * 100, 1)
+                        if base_total else 0.0,
+            "samples": hits,
+        })
+    return rows
 
 
-def distribution(code: str, day, dimensions=None, lookback_days: int = 420) -> dict:
-    """返回该股在指定维度（可多选组合）视角下的次日涨幅分布。"""
+def distribution(code: str, day, dimensions=None, lookback_days: int = 420,
+                 scope: str = "stock") -> dict:
+    """返回该股次日涨幅分布。
+
+    scope=stock（默认）：以该股自身历史同状态样本为主，用全市场同状态样本做平滑；
+    scope=market：原来的同状态全市场基准，保留作对照。
+    """
     dims = _normalize_dims(dimensions)
+    scope = "stock" if scope == "stock" else "market"
     day_iso = day.isoformat()
     d = _sample_frame(day_iso, lookback_days)
     if d.empty:
@@ -211,8 +257,7 @@ def distribution(code: str, day, dimensions=None, lookback_days: int = 420) -> d
         return {"available": False, "note": "该股在目标日无行情"}
     row = cur.iloc[0]
 
-    # 样本：目标日之前、次日涨幅已知；按目标股当日的涨跌停状态限定同状态样本。
-    # 例：涨停封板股只与历史上涨停封板股比较，避免全市场 50/50 基准淹没真实差异。
+    # 样本：目标日之前、次日涨幅已知；先按目标股当日状态限定同状态样本。
     context = _context_of(row)
     context_label = CONTEXT_LABELS[context]
     s = d[d["trade_date"] < day_iso].copy()
@@ -228,70 +273,86 @@ def distribution(code: str, day, dimensions=None, lookback_days: int = 420) -> d
             s = same
     s["bucket"] = _bucket_array(s)
 
-    base_total = len(s)
-    base_counts = s["bucket"].value_counts()
+    market = s
+    stock = s[s["ts_code"] == ts].copy()
+    want_stock = scope == "stock" and not stock.empty
+    base = stock if want_stock else market
+    base_total = len(market)
+    base_counts = market["bucket"].value_counts()
 
-    # 维度组合：AND 同时满足；记录每个维度的标签与特征值
-    features = []
-    combos = []
+    # 维度组合：AND 同时满足；个股与市场分别生成掩码，供平滑时共用同一档位。
+    features, base_combos, market_combos = [], [], []
     for dim in dims:
-        mask, label, feat = _dim_mask(s, row, dim)
+        b_mask, label, feat = _dim_mask(base, row, dim)
+        m_mask, _, _ = _dim_mask(market, row, dim)
         features.append({
             "dim": dim, "name": DIM_LABELS[dim], "label": label, "value": feat,
         })
-        combos.append(mask)
+        base_combos.append(b_mask)
+        market_combos.append(m_mask)
 
-    if combos:
-        combined = combos[0]
-        for m in combos[1:]:
-            combined = combined & m
-    else:
-        combined = pd.Series(True, index=s.index)
-
-    use = s[combined]
-    n = len(use)
+    use_mask, n, relaxed, kept = _select_mask(base_combos, base)
+    prior_mask, prior_n, _, _ = _select_mask(market_combos[:kept], market)
     shrunk = False
-    relaxed = 0
-    if n < SAMPLE_WARN and len(combos) > 1:
-        # 组合样本不足：逐级减少一个维度约束（从保留最多的维度开始）
-        for keep in range(len(combos) - 1, 0, -1):
-            m = combos[0]
-            for extra in combos[1:keep]:
-                m = m & extra
-            cand = s[m]
-            if len(cand) >= SAMPLE_WARN:
-                use, n, relaxed = cand, len(cand), len(combos) - keep
-                break
-    if n < SAMPLE_WARN:
-        use, n, shrunk = s, base_total, True
+    stock_fallback = want_stock and n == 0
+    if stock_fallback:
+        use, n = market[prior_mask], prior_n
+        effective_stock, strength = False, 0.0
+        if prior_n < SAMPLE_WARN:
+            use, n, shrunk = market, len(market), True
+            prior_mask, prior_n = pd.Series(True, index=market.index), len(market)
+    elif want_stock:
+        use = base[use_mask]
+        effective_stock, strength = True, STOCK_PRIOR_STRENGTH
+        if n < SAMPLE_WARN:
+            use, n, shrunk = base, len(base), True
+            prior_mask, prior_n = pd.Series(True, index=market.index), len(market)
+    else:
+        use = market[use_mask]
+        effective_stock, strength = False, 0.0
+        if n < SAMPLE_WARN:
+            use, n, shrunk = market, len(market), True
+            prior_mask, prior_n = pd.Series(True, index=market.index), len(market)
+    if prior_n == 0:
+        strength = 0.0
+        effective_stock = False
 
     counts = use["bucket"].value_counts()
-    up_rows = _bucket_rows(counts, UP_BUCKETS, n, base_counts, base_total)
-    down_rows = _bucket_rows(counts, DOWN_BUCKETS, n, base_counts, base_total)
+    prior_counts = market[prior_mask]["bucket"].value_counts()
+    up_rows = _bucket_rows(counts, UP_BUCKETS, n, base_counts, base_total,
+                           prior_counts, prior_n, strength)
+    down_rows = _bucket_rows(counts, DOWN_BUCKETS, n, base_counts, base_total,
+                             prior_counts, prior_n, strength)
     up_prob = round(sum(r["prob_pct"] for r in up_rows), 1)
     down_prob = round(sum(r["prob_pct"] for r in down_rows), 1)
     up_base = round(sum(r["base_pct"] for r in up_rows), 1)
     down_base = round(sum(r["base_pct"] for r in down_rows), 1)
     hi, lo = _wilson(int(counts.get("封板", 0)), n)
 
-    label = (" + ".join(f["name"] for f in features) if features
-             else f"{context_label}基准")
+    scope_label = "个股历史" if effective_stock else f"{context_label}基准"
+    label = (" + ".join(f["name"] for f in features) if features else scope_label)
     view = (" + ".join(f"{f['name']}·{f['label']}" for f in features)
-            if features else f"{context_label}基准")
+            if features else scope_label)
     state_note = (f"目标股当日为{context_label}，统计目标日之前 {base_total} 个同状态真实样本"
                   if context != "all"
                   else f"目标股当日无涨跌停状态，统计目标日之前 {base_total} 个全市场真实样本")
     notes = [
         f"{state_note}的次日涨幅分布。",
-        f"视角：{view}（{'；'.join(f['value'] for f in features)}），同档样本 {len(s[combined])} 例。"
-        if features else f"视角：{context_label}基准，不做维度筛选。",
+        f"视角：{view}（{'；'.join(f['value'] for f in features)}），同档样本 {len(base[use_mask])} 例。"
+        if features else f"视角：{scope_label}，不做维度筛选。",
     ]
+    if effective_stock:
+        notes.append(f"以该股自身历史样本 {len(stock)} 例为主，用{context_label}市场样本 "
+                     f"{prior_n} 例平滑；样本越少越接近市场基准。")
+    elif stock_fallback:
+        notes.append("该股在该状态没有历史样本，已回退市场同状态样本。")
     if state_fallback:
         notes.append("该状态的同档历史样本不足，已回退全市场样本。")
     if relaxed:
         notes.append(f"组合样本不足 {SAMPLE_WARN} 例，已放宽 {relaxed} 个维度约束。")
     if shrunk:
-        notes.append(f"同档样本不足 {SAMPLE_WARN} 例，已回退{context_label}基准，避免小样本失真。")
+        fallback = "个股历史同状态样本" if effective_stock else f"{context_label}基准"
+        notes.append(f"同档样本不足 {SAMPLE_WARN} 例，已回退{fallback}，避免小样本失真。")
     notes.append("上涨与下跌互斥穷尽；封板单列一档；历史经验频率非预测，不构成投资建议。")
 
     return {
@@ -301,16 +362,22 @@ def distribution(code: str, day, dimensions=None, lookback_days: int = 420) -> d
         "dimensions": dims,
         "dimension": dims[0] if len(dims) == 1 else ("all" if not dims else "combo"),
         "dimension_label": label,
+        "scope": scope,
+        "scope_label": scope_label,
         "context": context,
         "context_label": context_label,
         "feature": {
             "label": " + ".join(f["label"] for f in features) if features else context_label,
             "value": ("；".join(f["value"] for f in features) if features
-                      else f"不筛选，{context_label}股票的历史样本"),
+                      else ("以该股自身历史同状态样本为主" if effective_stock
+                            else f"不筛选，{context_label}股票的历史样本")),
         },
         "features": features,
         "samples": n,
         "total_samples": base_total,
+        "stock_samples": int(len(stock)),
+        "prior_samples": int(prior_n),
+        "smoothed": bool(effective_stock and strength > 0),
         "shrunk": shrunk,
         "relaxed": relaxed,
         "up": {"prob_pct": up_prob, "base_pct": up_base, "buckets": up_rows},

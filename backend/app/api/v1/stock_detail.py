@@ -46,11 +46,12 @@ def stock_detail(code: str, day: date | None = None,
 @router.get("/return-distribution")
 def return_distribution(code: str, day: date | None = None,
                         dimension: str = "all", dimensions: str | None = None,
-                        lookback: int = 420):
+                        lookback: int = 420, scope: str = "stock"):
     """个股次日涨幅分布（上涨/下跌分区，各含阶段档位），可按维度单选或多选组合重算。
 
     dimensions: 逗号分隔的资金/技术/情绪组合，如 fund,tech；为空时用 dimension。
     dimension: 兼容旧单值 all / fund / tech / emotion。
+    scope: stock=该股自身历史同状态样本为主（默认）；market=同状态全市场基准。
     """
     code = (code or "").strip()
     if not code:
@@ -62,10 +63,13 @@ def return_distribution(code: str, day: date | None = None,
     dims = [] if "all" in parts or not parts else parts
     if lookback < 60 or lookback > 1000:
         raise HTTPException(status_code=400, detail="lookback 需在 60~1000 之间")
+    if scope not in ("stock", "market"):
+        raise HTTPException(status_code=400, detail="scope 需为 stock 或 market")
     target = day or _latest_data_day()
     if target is None:
         raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
     try:
-        return dist_module.distribution(code, target, dims, lookback_days=lookback)
+        return dist_module.distribution(code, target, dims, lookback_days=lookback,
+                                        scope=scope)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"计算涨幅分布失败：{exc}")

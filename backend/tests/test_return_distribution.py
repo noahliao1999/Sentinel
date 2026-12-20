@@ -32,6 +32,44 @@ def _fake_frame(n_per_stock: int = 200) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _two_stock_frame() -> pd.DataFrame:
+    """同状态下两只票历史结局差异明显，用于验证个股视角不再千股一面。"""
+    rows = []
+    base = date(2026, 1, 1)
+    for code in ("000001.SZ", "000002.SZ"):
+        for i in range(200):
+            day = base + timedelta(days=i)
+            if code == "000001.SZ":
+                next_pct = [12.0, 6.0, 1.0, -2.0][i % 4]
+                next_sealed = i % 4 == 0
+            else:
+                next_pct = [-5.0, -1.0, 2.0, -10.0][i % 4]
+                next_sealed = False
+            rows.append({
+                "ts_code": code, "trade_date": day.isoformat(),
+                "pct_chg": 9.9, "next_pct": next_pct, "next_sealed": next_sealed,
+                "vol_ratio": 1.2, "pct5": 5.0, "boards": 1,
+                "sealed_up": True, "touch_up": True,
+                "sealed_down": False, "touch_down": False,
+            })
+    return pd.DataFrame(rows)
+
+
+def test_stock_scope_differs_by_stock_and_market_scope_is_baseline():
+    d = _two_stock_frame()
+    with patch.object(rd, "_sample_frame", return_value=d):
+        s1 = rd.distribution("000001", date(2026, 7, 1), [], scope="stock")
+        s2 = rd.distribution("000002", date(2026, 7, 1), [], scope="stock")
+        m1 = rd.distribution("000001", date(2026, 7, 1), [], scope="market")
+        m2 = rd.distribution("000002", date(2026, 7, 1), [], scope="market")
+    assert s1["scope_label"] == "个股历史" and s1["smoothed"] is True
+    assert s1["stock_samples"] == s2["stock_samples"] > 0
+    assert s1["up"]["prob_pct"] > m1["up"]["prob_pct"] > s2["up"]["prob_pct"]
+    # 市场基准口径下同状态股票必然相同，这正是用户看到的 58.5% 来源
+    assert m1["up"]["prob_pct"] == m2["up"]["prob_pct"]
+    assert m1["up"]["prob_pct"] == m1["up"]["base_pct"]
+
+
 def test_buckets_partition_and_up_down_sum():
     d = _fake_frame()
     buckets = rd._bucket_array(d)
@@ -97,6 +135,9 @@ def test_api_validation_and_dimensions_param():
     r = client.get("/api/v1/analysis/stock/return-distribution",
                    params={"code": "000001", "dimensions": "bad"})
     assert r.status_code == 400
+    r = client.get("/api/v1/analysis/stock/return-distribution",
+                   params={"code": "000001", "scope": "bad"})
+    assert r.status_code == 400
     fake = {
         "available": True, "code": "000001.SZ", "date": "2026-12-18",
         "dimensions": ["fund", "tech"], "buckets": [], "note": "ok",
@@ -107,6 +148,7 @@ def test_api_validation_and_dimensions_param():
                        params={"code": "000001", "dimensions": "fund,tech"})
     assert r.status_code == 200 and r.json()["dimensions"] == ["fund", "tech"]
     assert mock.call_args.args[2] == ["fund", "tech"]
+    assert mock.call_args.kwargs["scope"] == "stock"
 
 
 def test_bucket_helpers_boundaries():

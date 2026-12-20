@@ -887,6 +887,7 @@ class _DistributionCardState extends State<_DistributionCard> {
 
   late final MarketRepository _repo;
   final Set<String> _selected = {};
+  String _scope = 'stock';
   ReturnDistribution? _data;
   String? _error;
   bool _loading = true;
@@ -909,6 +910,7 @@ class _DistributionCardState extends State<_DistributionCard> {
         widget.code,
         widget.day,
         dimensions: _selected.toList(),
+        scope: _scope,
       );
       if (!mounted) return;
       setState(() {
@@ -939,9 +941,17 @@ class _DistributionCardState extends State<_DistributionCard> {
     _load();
   }
 
+  void _setScope(String scope) {
+    if (_loading || _scope == scope) return;
+    setState(() => _scope = scope);
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _data;
+    final baseLabel =
+        data?.scopeLabel.isNotEmpty == true ? data!.scopeLabel : (data?.contextLabel ?? '');
     return SectionCard(
       title: '次日涨幅分布',
       subtitle: '${widget.day} 收盘后 · 可多选维度组合 · 历史经验频率非预测',
@@ -954,20 +964,35 @@ class _DistributionCardState extends State<_DistributionCard> {
       children: [
         Wrap(
           spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             FilterChip(
-              label: Text(data?.contextLabel.isNotEmpty == true
-                  ? data!.contextLabel
-                  : '同状态'),
-              selected: _selected.isEmpty,
+              label: const Text('个股历史'),
+              selected: _scope == 'stock',
               showCheckmark: false,
               visualDensity: VisualDensity.compact,
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              onSelected: _loading ? null : (_) => _toggle('all'),
+              onSelected: _loading ? null : (_) => _setScope('stock'),
               labelStyle: TextStyle(
                 fontSize: 12,
-                fontWeight: _selected.isEmpty ? FontWeight.w700 : FontWeight.w500,
-                color: _selected.isEmpty ? AppColors.ink : AppColors.muted,
+                fontWeight: _scope == 'stock' ? FontWeight.w700 : FontWeight.w500,
+                color: _scope == 'stock' ? AppColors.ink : AppColors.muted,
+              ),
+            ),
+            FilterChip(
+              label: Text((data?.contextLabel ?? '').isNotEmpty
+                  ? '${data!.contextLabel}基准'
+                  : '市场基准'),
+              selected: _scope == 'market',
+              showCheckmark: false,
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              onSelected: _loading ? null : (_) => _setScope('market'),
+              labelStyle: TextStyle(
+                fontSize: 12,
+                fontWeight: _scope == 'market' ? FontWeight.w700 : FontWeight.w500,
+                color: _scope == 'market' ? AppColors.ink : AppColors.muted,
               ),
             ),
             ..._dims.map((d) {
@@ -986,6 +1011,17 @@ class _DistributionCardState extends State<_DistributionCard> {
                 ),
               );
             }),
+            if (_selected.isNotEmpty)
+              TextButton(
+                onPressed: _loading ? null : () => _toggle('all'),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text('清除维度',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted)),
+              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -1010,7 +1046,7 @@ class _DistributionCardState extends State<_DistributionCard> {
                 Expanded(
                   child: Text(
                     '${data.dimensionLabel} · ${data.featureLabel}（${data.featureValue}）'
-                    ' · 基准样本 ${data.totalSamples} 例',
+                    ' · 个股历史 ${data.stockSamples} 例 · 基准样本 ${data.totalSamples} 例',
                     style: const TextStyle(fontSize: 11, color: AppColors.inkSoft),
                   ),
                 ),
@@ -1021,7 +1057,8 @@ class _DistributionCardState extends State<_DistributionCard> {
             const SizedBox(height: 8),
             NoticeBanner(
               text: data.shrunk
-                  ? '该组合同档样本不足 60 例，已回退${data.contextLabel}基准。'
+                  ? '该组合同档样本不足 60 例，已回退'
+                      '${data.scopeLabel.isNotEmpty ? data.scopeLabel : data.contextLabel}。'
                   : '组合样本不足，已放宽 ${data.relaxed} 个维度约束。',
               color: AppColors.warn,
             ),
@@ -1038,7 +1075,7 @@ class _DistributionCardState extends State<_DistributionCard> {
                     base: data.up?.basePct ?? 0,
                     buckets: data.up?.buckets ?? [],
                     isUp: true,
-                    baseLabel: data.contextLabel,
+                    baseLabel: baseLabel,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -1049,7 +1086,7 @@ class _DistributionCardState extends State<_DistributionCard> {
                     base: data.down?.basePct ?? 0,
                     buckets: data.down?.buckets ?? [],
                     isUp: false,
-                    baseLabel: data.contextLabel,
+                    baseLabel: baseLabel,
                   ),
                 ),
               ],
