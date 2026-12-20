@@ -226,59 +226,86 @@ def _factor_row(sub: pd.DataFrame, label: str, value: str) -> dict:
     }
 
 
-def _odds(df: pd.DataFrame, code: str, target_iso: str) -> dict:
-    # 样本只包含目标日之前、且次日结局已知的封板股
+def _sample_frame(df: pd.DataFrame, target_iso: str) -> pd.DataFrame:
+    """目标日之前、次日结局已知的封板样本，并派生连板/形态/量能分档列。"""
     samples = df[df["sealed_up"] & df["next_sealed"].notna()
                  & (df["trade_date"] < target_iso)].copy()
     if samples.empty:
-        return {"available": False, "note": "目标日之前没有可用于统计的历史封板样本"}
+        return samples
     samples["y"] = samples["next_sealed"].astype(bool)
-    base = float(samples["y"].mean())
-    base_pct = round(base * 100, 1)
-
-    cur = df[(df["ts_code"] == code) & (df["trade_date"] == target_iso)]
-    if cur.empty:
-        return {"available": False, "note": "该股在目标日无本地行情，无法计算概率"}
-    row = cur.iloc[0]
-    boards = int(row["boards"])
-    shape = _shape(bool(row["one_word"]), bool(row["t_word"]))
-    vr = float(row["vol_ratio"]) if row["vol_ratio"] == row["vol_ratio"] else None
-    vol = _vol_bucket(vr)
-    bk = _board_bucket(boards)
-
     samples["board"] = samples["boards"].map(_board_bucket)
     samples["shape"] = [
         _shape(bool(o), bool(t)) for o, t in zip(samples["one_word"], samples["t_word"])
     ]
     samples["vol"] = samples["vol_ratio"].map(_vol_bucket)
+    return samples
 
-    # 三层条件筛选（逐层放宽），取第一个样本充足者
-    exact = samples[(samples["board"] == bk) & (samples["shape"] == shape)
-                    & (samples["vol"] == vol)]
-    two = samples[(samples["board"] == bk) & (samples["shape"] == shape)]
-    one = samples[samples["board"] == bk]
+
+def _bucket_counts(samples: pd.DataFrame) -> dict[tuple[str, str, str], list[int]]:
+    """(连板档, 形态, 量能) → [样本数, 命中数]，一次遍历供单只/批量共用。"""
+    counts: dict[tuple[str, str, str], list[int]] = {}
+    for b, s, v, y in zip(samples["board"], samples["shape"],
+                          samples["vol"], samples["y"]):
+        k = (b, s, v)
+        cell = counts.get(k)
+        if cell is None:
+            counts[k] = [1, int(bool(y))]
+        else:
+            cell[0] += 1
+            cell[1] += int(bool(y))
+    return counts
+
+
+def _pick_level(counts, bk: str, shape: str, vol: str) -> tuple[str, int, int]:
+    """三层条件逐级放宽，取第一个样本充足者；返回 (口径名, 样本数, 命中数)。"""
+    def agg(pred) -> tuple[int, int]:
+        n = hits = 0
+        for (b, s, v), (cn, ch) in counts.items():
+            if pred(b, s, v):
+                n += cn
+                hits += ch
+        return n, hits
+
     plans = [
-        ("连板高度×封板形态×量能", exact),
-        ("连板高度×封板形态", two),
-        ("连板高度", one),
-        ("全市场基准", samples),
+        ("连板高度×封板形态×量能", agg(lambda b, s, v: b == bk and s == shape and v == vol)),
+        ("连板高度×封板形态", agg(lambda b, s, v: b == bk and s == shape)),
+        ("连板高度", agg(lambda b, s, v: b == bk)),
+        ("全市场基准", (sum(c[0] for c in counts.values()),
+                     sum(c[1] for c in counts.values()))),
     ]
-    level, use = next(((lv, s) for lv, s in plans if len(s) >= MIN_SAMPLES),
-                      plans[-1])
-    n = int(len(use))
-    hits = int(use["y"].sum())
+    level, (n, hits) = next(((lv, v) for lv, v in plans if v[0] >= MIN_SAMPLES),
+                            plans[-1])
+    return level, n, hits
+
+
+def _factor_from_counts(counts, pred, label: str, value: str) -> dict:
+    n = hits = 0
+    for (b, s, v), (cn, ch) in counts.items():
+        if pred(b, s, v):
+            n += cn
+            hits += ch
+    return {
+        "name": label, "value": value, "samples": n,
+        "rate_pct": round(hits / n * 100, 1) if n else 0.0, "hits": hits,
+    }
+
+
+def _odds_from_counts(counts, base: float, total_samples: int,
+                      boards: int, shape: str, vol: str, vr: float | None) -> dict:
+    bk = _board_bucket(boards)
+    level, n, hits = _pick_level(counts, bk, shape, vol)
     raw_pct = round(hits / n * 100, 1) if n else 0.0
     # 贝叶斯平滑：向基准收缩，小样本不虚高
     prob = (hits + PRIOR_ALPHA * base) / (n + PRIOR_ALPHA) if n else base
     lo, hi = _wilson(hits, n)
-
+    base_pct = round(base * 100, 1)
     factor_rows = [
-        _factor_row(samples[samples["board"] == bk], "连板高度", bk),
-        _factor_row(samples[samples["shape"] == shape], "封板形态", shape),
-        _factor_row(samples[samples["vol"] == vol], "量能", vol),
+        _factor_from_counts(counts, lambda b, s, v: b == bk, "连板高度", bk),
+        _factor_from_counts(counts, lambda b, s, v: s == shape, "封板形态", shape),
+        _factor_from_counts(counts, lambda b, s, v: v == vol, "量能", vol),
     ]
     notes = [
-        f"基于目标日之前 {len(samples)} 个真实封板样本：全市场次日封板率 {base_pct}%。",
+        f"基于目标日之前 {total_samples} 个真实封板样本：全市场次日封板率 {base_pct}%。",
         f"该股特征为 {bk} / {shape} / {vol}（量比 {vr:.2f}）" if vr is not None
         else f"该股特征为 {bk} / {shape} / {vol}。",
         f"采用「{level}」口径，样本 {n} 例，原始命中率 {raw_pct}%，"
@@ -291,7 +318,7 @@ def _odds(df: pd.DataFrame, code: str, target_iso: str) -> dict:
         "raw_rate_pct": raw_pct,
         "base_rate_pct": base_pct,
         "sample_count": n,
-        "total_samples": int(len(samples)),
+        "total_samples": total_samples,
         "level": level,
         "ci_low_pct": lo,
         "ci_high_pct": hi,
@@ -303,6 +330,52 @@ def _odds(df: pd.DataFrame, code: str, target_iso: str) -> dict:
         },
         "note": " ".join(notes),
     }
+
+
+def _odds(df: pd.DataFrame, code: str, target_iso: str) -> dict:
+    # 样本只包含目标日之前、且次日结局已知的封板股
+    samples = _sample_frame(df, target_iso)
+    if samples.empty:
+        return {"available": False, "note": "目标日之前没有可用于统计的历史封板样本"}
+    cur = df[(df["ts_code"] == code) & (df["trade_date"] == target_iso)]
+    if cur.empty:
+        return {"available": False, "note": "该股在目标日无本地行情，无法计算概率"}
+    row = cur.iloc[0]
+    boards = int(row["boards"])
+    shape = _shape(bool(row["one_word"]), bool(row["t_word"]))
+    vr = float(row["vol_ratio"]) if row["vol_ratio"] == row["vol_ratio"] else None
+    vol = _vol_bucket(vr)
+    return _odds_from_counts(_bucket_counts(samples), float(samples["y"].mean()),
+                             int(len(samples)), boards, shape, vol, vr)
+
+
+def odds_batch(df: pd.DataFrame, codes: list[str], target_iso: str) -> dict[str, dict]:
+    """批量版次日涨停经验概率：样本与分档只算一次，口径与 _odds 完全一致。
+
+    打板池一次要算几十只，逐只调用 _odds 会重复做样本筛选与分档映射；
+    这里一次构建计数表再按股查表，结果与 _odds 相同。
+    """
+    samples = _sample_frame(df, target_iso)
+    if samples.empty:
+        return {c: {"available": False,
+                    "note": "目标日之前没有可用于统计的历史封板样本"} for c in codes}
+    base = float(samples["y"].mean())
+    total = int(len(samples))
+    counts = _bucket_counts(samples)
+    cur = df[(df["trade_date"] == target_iso) & df["ts_code"].isin(set(codes))]
+    rows = {str(r["ts_code"]): r for _, r in cur.iterrows()}
+    out: dict[str, dict] = {}
+    for code in codes:
+        row = rows.get(code)
+        if row is None:
+            out[code] = {"available": False, "note": "该股在目标日无本地行情，无法计算概率"}
+            continue
+        boards = int(row["boards"])
+        shape = _shape(bool(row["one_word"]), bool(row["t_word"]))
+        vr = float(row["vol_ratio"]) if row["vol_ratio"] == row["vol_ratio"] else None
+        vol = _vol_bucket(vr)
+        out[code] = _odds_from_counts(counts, base, total, boards, shape, vol, vr)
+    return out
 
 
 def detail(code: str, day: date, lookback_days: int = 420, bars: int = 30) -> dict:

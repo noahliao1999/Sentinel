@@ -90,6 +90,34 @@ def test_odds_hierarchical_backoff_and_no_future():
     assert odds["ci_low_pct"] <= odds["raw_rate_pct"] <= odds["ci_high_pct"]
 
 
+def test_odds_batch_matches_single_and_handles_missing():
+    """批量概率（打板预演用）必须与单只 _odds 逐字段一致，缺行情时降级。"""
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(50)]
+    rows = []
+    for i, d in enumerate(days[:40]):
+        rows.append(dict(ts_code=f"{300000+i}.SZ", trade_date=d.isoformat(),
+                         sealed_up=True, touch_up=True, next_sealed=(i % 2 == 0),
+                         boards=1, one_word=False, t_word=False, vol_ratio=1.2,
+                         pct_chg=10.0, close=11.0, open=10.1, high=11.0, low=10.0,
+                         amount=100000.0))
+    target = days[-1].isoformat()
+    rows.append(dict(ts_code="002045.SZ", trade_date=target, sealed_up=True,
+                     touch_up=True, next_sealed=True, boards=2, one_word=False,
+                     t_word=False, vol_ratio=2.5, pct_chg=10.0, close=11.0,
+                     open=10.1, high=11.0, low=10.0, amount=100000.0))
+    rows.append(dict(ts_code="600000.SH", trade_date=target, sealed_up=True,
+                     touch_up=True, next_sealed=True, boards=3, one_word=True,
+                     t_word=False, vol_ratio=0.6, pct_chg=10.0, close=11.0,
+                     open=11.0, high=11.0, low=11.0, amount=100000.0))
+    df = pd.DataFrame(rows)
+    codes = ["002045.SZ", "600000.SH", "000001.SZ"]
+    batch = nl.odds_batch(df, codes, target)
+    for code in codes[:2]:
+        assert batch[code] == nl._odds(df, code, target)
+    assert batch["000001.SZ"]["available"] is False
+    assert "无本地行情" in batch["000001.SZ"]["note"]
+
+
 def test_detail_accepts_bare_code_and_stats():
     days = [date(2026, 1, 1) + timedelta(days=i) for i in range(30)]
     rows = []
