@@ -9,6 +9,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException
 
 from ...core.analysis import market, next_limit
+from ...core.analysis import return_distribution as dist_module
 
 router = APIRouter(prefix="/analysis/stock", tags=["个股详情"])
 
@@ -40,3 +41,26 @@ def stock_detail(code: str, day: date | None = None,
         return next_limit.detail(code, target, lookback_days=lookback, bars=bars)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"计算个股详情失败：{exc}")
+
+
+@router.get("/return-distribution")
+def return_distribution(code: str, day: date | None = None,
+                        dimension: str = "all", lookback: int = 420):
+    """个股次日涨幅分布（下跌/各涨幅档/封板），可按资金/技术/情绪维度同档重算。
+
+    dimension: all(全样本基准) / fund(资金面) / tech(技术面) / emotion(情绪面)。
+    """
+    code = (code or "").strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="code 不能为空")
+    if dimension not in ("all", "fund", "tech", "emotion"):
+        raise HTTPException(status_code=400, detail="dimension 需为 all/fund/tech/emotion")
+    if lookback < 60 or lookback > 1000:
+        raise HTTPException(status_code=400, detail="lookback 需在 60~1000 之间")
+    target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
+    try:
+        return dist_module.distribution(code, target, dimension, lookback_days=lookback)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"计算涨幅分布失败：{exc}")
