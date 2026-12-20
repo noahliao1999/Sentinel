@@ -24,8 +24,7 @@ import pandas as pd
 
 from data.paths import data_dir
 
-from ..market_rules import (is_limit_down, is_limit_up, limit_prices,
-                            limit_prices_for_ratio, limit_ratio)
+from ..market_rules import is_limit_down, is_limit_up, limit_status
 from . import market
 
 _EM_URL = "https://push2ex.eastmoney.com/getTopic{name}"
@@ -182,50 +181,31 @@ def _flags(row) -> dict:
         close = float(row.close)
     except (TypeError, ValueError, AttributeError):
         return {}
-    prices = limit_prices(pre, ts_code, name)
-    if prices is None:
+    st = limit_status(pre, high, low, close, ts_code, name, open_price=open_)
+    if st["up_lim"] is None and st["down_lim"] is None:
+        # 无昨收列（合成测试/数据缺失）：退回涨幅阈值近似，不产生涨跌停价
         pct = _r2(getattr(row, "pct_chg", None))
         up_touch = bool(is_limit_up(pct, ts_code, name))
         down_touch = bool(is_limit_down(pct, ts_code, name))
         up_sealed = up_touch and abs(close - high) < 0.005
         down_sealed = down_touch and abs(close - low) < 0.005
-        one_word_up = up_sealed and abs(open_ - close) < 0.005 and abs(low - close) < 0.005
-        one_word_down = down_sealed and abs(open_ - close) < 0.005 and abs(high - close) < 0.005
-        t_word = up_sealed and abs(open_ - high) < 0.005 and low < high - 0.005
         return {
             "up_lim": None, "down_lim": None,
             "up_touch": up_touch, "up_sealed": up_sealed,
             "down_touch": down_touch, "down_sealed": down_sealed,
             "broken_up": up_touch and not up_sealed,
             "broken_down": down_touch and not down_sealed,
-            "one_word_up": one_word_up, "one_word_down": one_word_down,
-            "t_word": t_word,
+            "one_word_up": up_sealed and abs(open_ - close) < 0.005 and abs(low - close) < 0.005,
+            "one_word_down": down_sealed and abs(open_ - close) < 0.005 and abs(high - close) < 0.005,
+            "t_word": up_sealed and abs(open_ - high) < 0.005 and low < high - 0.005,
         }
-    up_lim, down_lim = prices
-    ratio = limit_ratio(ts_code, name)
-    if ratio == 0.05 and (high > up_lim + 0.005 or low < down_lim - 0.005):
-        alt = limit_prices_for_ratio(pre, 0.10)
-        if alt is not None:
-            up_lim, down_lim = alt
-    no_band = high > up_lim + 0.005 or low < down_lim - 0.005
-    if no_band:
-        up_touch = up_sealed = down_touch = down_sealed = False
-    else:
-        up_touch = abs(high - up_lim) < 0.005
-        up_sealed = abs(close - up_lim) < 0.005
-        down_touch = abs(low - down_lim) < 0.005
-        down_sealed = abs(close - down_lim) < 0.005
-    one_word_up = up_sealed and abs(open_ - up_lim) < 0.005 and abs(low - up_lim) < 0.005
-    one_word_down = down_sealed and abs(open_ - down_lim) < 0.005 and abs(high - down_lim) < 0.005
-    t_word = up_sealed and abs(open_ - up_lim) < 0.005 and low < up_lim - 0.005
     return {
-        "up_lim": up_lim, "down_lim": down_lim,
-        "up_touch": up_touch, "up_sealed": up_sealed,
-        "down_touch": down_touch, "down_sealed": down_sealed,
-        "broken_up": up_touch and not up_sealed,
-        "broken_down": down_touch and not down_sealed,
-        "one_word_up": one_word_up, "one_word_down": one_word_down,
-        "t_word": t_word,
+        "up_lim": st["up_lim"], "down_lim": st["down_lim"],
+        "up_touch": st["touch_up"], "up_sealed": st["sealed_up"],
+        "down_touch": st["touch_down"], "down_sealed": st["sealed_down"],
+        "broken_up": st["broken_up"], "broken_down": st["broken_down"],
+        "one_word_up": st["one_word_up"], "one_word_down": st["one_word_down"],
+        "t_word": st["t_word"],
     }
 
 

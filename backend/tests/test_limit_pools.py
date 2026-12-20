@@ -278,3 +278,35 @@ def test_limitpools_api_defaults_and_refresh():
     assert m.call_args_list[0].args[0] == date(2026, 12, 18)
     assert m.call_args_list[0].kwargs["refresh"] is False
     assert m.call_args_list[1].kwargs["refresh"] is True
+
+
+def test_sentiment_shares_same_counts_as_limit_pools():
+    """情绪面板的涨停/跌停/连板家数必须与打板四池同源，页面上不能出现两套数字。"""
+    from backend.app.api.v1.analysis import _sentiment_cached
+
+    day = date(2026, 12, 18)
+    pools = {"date": day.isoformat(), "source": "eastmoney", "note": "测试",
+             "summary": {"limit_up": 50, "broken_up": 17,
+                         "limit_down": 12, "broken_down": 12,
+                         "up_sealed_rate": 74.6, "down_sealed_rate": 50.0,
+                         "max_board": 3, "board_dist": {"1": 40, "2": 8, "3+": 2}}}
+    fake_sentiment = {
+        "date": day.isoformat(), "note": "orig", "limit_up": 64, "sealed_up": 58,
+        "limit_down": 25, "sealed_down": 19, "broken": 6, "broken_rate": 9.4,
+        "max_board": 3, "board_dist": {"1": 47, "2": 9, "3+": 2},
+        "recent": [{"day": day.isoformat(), "limit_up": 64, "sealed_up": 58,
+                    "broken": 6, "broken_rate": 9.4, "limit_down": 25}],
+    }
+    with patch("backend.app.api.v1.analysis.sentiment.compute",
+               return_value=dict(fake_sentiment)), \
+         patch("backend.app.api.v1.analysis.limit_pools.pools", return_value=pools):
+        _sentiment_cached.cache_clear()
+        out = _sentiment_cached(day.isoformat(), 3, 20)
+
+    assert out["sealed_up"] == 50 and out["limit_up"] == 67
+    assert out["broken"] == 17 and out["broken_rate"] == 25.4
+    assert out["sealed_down"] == 12 and out["limit_down"] == 24
+    assert out["board_dist"] == {"1": 40, "2": 8, "3+": 2}
+    assert out["pool_source"] == "eastmoney"
+    assert out["recent"][-1]["sealed_up"] == 50
+    _sentiment_cached.cache_clear()

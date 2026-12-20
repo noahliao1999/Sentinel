@@ -27,6 +27,7 @@ from ..market_rules import is_limit_down as _is_limit_down
 from ..market_rules import is_limit_up as _is_limit_up
 from ..market_rules import is_sealed_limit_down as _is_sealed_limit_down
 from ..market_rules import is_sealed_limit_up as _is_sealed_limit_up
+from ..market_rules import limit_status as _limit_status
 from ..market_rules import limit_threshold as _limit_threshold
 from ..backtest.adjust import with_adjusted
 
@@ -158,16 +159,19 @@ def available_trading_days() -> list[str]:
 
 
 def _sealed_limit_codes(frame: pd.DataFrame, names: dict[str, str]) -> set[str]:
-    """某日封板涨停股代码集合。"""
+    """某日封板涨停股代码集合（与打板池/情绪面板同一价格口径）。"""
     if frame.empty:
         return set()
-    name_series = frame["ts_code"].map(names).fillna("")
-    hit = [
-        _is_limit_up(row.pct_chg, row.ts_code, name_map_val)
-        and abs(row.close - row.high) < 0.005
-        for row, name_map_val in zip(frame.itertuples(), name_series)
-    ]
-    return set(frame.loc[hit, "ts_code"])
+    if "pre_close" not in frame.columns:
+        return set()
+    out = set()
+    for row in frame.itertuples(index=False):
+        nm = names.get(row.ts_code, "")
+        st = _limit_status(row.pre_close, row.high, row.low, row.close,
+                           row.ts_code, nm)
+        if st["sealed_up"]:
+            out.add(row.ts_code)
+    return out
 
 
 @lru_cache(maxsize=128)
@@ -225,13 +229,20 @@ def limitup_list(day: date, limit: int = 60) -> dict:
 
     df = df.copy()
     df["name"] = df["ts_code"].map(names).fillna("")
-    name_series = df["name"]
-    df["limit_hit"] = [
-        _is_limit_up(row.pct_chg, row.ts_code, nm)
-        for row, nm in zip(df.itertuples(), name_series)
-    ]
-    df["sealed"] = (df["close"] - df["high"]).abs() < 0.005
-    up = df[df["limit_hit"] & df["sealed"]].copy()
+    hit_flags, seal_flags = [], []
+    for r in df.itertuples(index=False):
+        nm = names.get(r.ts_code, "")
+        if "pre_close" in df.columns:
+            st = _limit_status(r.pre_close, r.high, r.low, r.close, r.ts_code, nm)
+            hit_flags.append(st["touch_up"])
+            seal_flags.append(st["sealed_up"])
+        else:
+            hit = bool(_is_limit_up(r.pct_chg, r.ts_code, nm))
+            hit_flags.append(hit)
+            seal_flags.append(hit and abs(float(r.close) - float(r.high)) < 0.005)
+    df["limit_hit"] = hit_flags
+    df["sealed"] = seal_flags
+    up = df[df["sealed"]].copy()
 
     # 连板数：对每个涨停股，往前数连续涨停的交易日
     board_map, first_day_map = _streak_maps(day, up["ts_code"].tolist())
@@ -287,12 +298,19 @@ def leaders_list(day: date, limit: int = 40) -> dict:
     # 当日封板/涨停股票集合（用于板块涨停家数、连板高度与龙头连板）
     sealed_codes: set[str] = set()
     hit_codes: set[str] = set()
-    for row in df.itertuples():
+    for row in df.itertuples(index=False):
         nm = names.get(row.ts_code, "")
-        if _is_limit_up(row.pct_chg, row.ts_code, nm):
+        if "pre_close" in df.columns:
+            st = _limit_status(row.pre_close, row.high, row.low, row.close,
+                               row.ts_code, nm)
+            touch, sealed = st["touch_up"], st["sealed_up"]
+        else:
+            touch = bool(_is_limit_up(row.pct_chg, row.ts_code, nm))
+            sealed = touch and abs(float(row.close) - float(row.high)) < 0.005
+        if touch:
             hit_codes.add(row.ts_code)
-            if abs(float(row.close) - float(row.high)) < 0.005:
-                sealed_codes.add(row.ts_code)
+        if sealed:
+            sealed_codes.add(row.ts_code)
     board_map, _ = _streak_maps(day, sealed_codes)
 
     # 近 5 个交易日行业强度：每天行业均涨幅排前 5 的次数（衡量持续热度）

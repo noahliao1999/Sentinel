@@ -76,12 +76,45 @@ def industry_status():
 
 @lru_cache(maxsize=16)
 def _sentiment_cached(day_iso: str, recent: int, ma_window: int) -> dict:
-    """情绪指标按 (日期, 参数) 缓存；数据拉取后重启服务或换日期即刷新。"""
+    """情绪指标按 (日期, 参数) 缓存；数据拉取后重启服务或换日期即刷新。
+
+    涨停/跌停/炸板/连板家数直接复用打板四池的同一份数据（东财榜单优先），
+    避免同页出现「情绪面板 64 家、打板池 50 家」两套互相矛盾的口径。
+    宽度/溢价/等权指数/择时状态仍由本地全市场日线计算。
+    """
     target = date.fromisoformat(day_iso)
     svc = DataService()
     frame = svc.daily(target - timedelta(days=420), target)
-    return sentiment.compute(frame, target, names=svc.names(),
-                             recent=recent, ma_window=ma_window)
+    out = sentiment.compute(frame, target, names=svc.names(),
+                            recent=recent, ma_window=ma_window)
+    try:
+        pools = limit_pools.pools(target)
+        sm = pools["summary"]
+        out.update({
+            "limit_up": sm["limit_up"] + sm["broken_up"],
+            "sealed_up": sm["limit_up"],
+            "broken": sm["broken_up"],
+            "broken_rate": round(100.0 - sm["up_sealed_rate"], 1),
+            "limit_down": sm["limit_down"] + sm["broken_down"],
+            "sealed_down": sm["limit_down"],
+            "max_board": sm["max_board"],
+            "board_dist": dict(sm["board_dist"]),
+            "pool_source": pools["source"],
+            "pool_note": pools["note"],
+        })
+        # recent 序列最后一天同步为同一口径，避免历史行与当日打架
+        if out["recent"] and out["recent"][-1]["day"] == day_iso:
+            out["recent"][-1].update({
+                "limit_up": out["limit_up"], "sealed_up": out["sealed_up"],
+                "broken": out["broken"], "broken_rate": out["broken_rate"],
+                "limit_down": out["limit_down"],
+            })
+        out["note"] = ("涨停/跌停/炸板/连板家数与打板四池同源（"
+                       + ("东方财富盘后榜单" if pools["source"] == "eastmoney" else "本地日线近似")
+                       + "）；宽度/昨涨停溢价/等权指数/择时由本地全市场日线计算，非实时行情。")
+    except Exception:
+        pass  # 打板池失败时保留情绪面板自身的本地口径
+    return out
 
 
 @router.get("/market/sentiment")

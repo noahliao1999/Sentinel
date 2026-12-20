@@ -28,12 +28,14 @@ def _emotion_frame(days=30):
             close_a = 20.0
         rows.append({"ts_code": "A", "trade_date": d, "pct_chg": pct_a,
                      "open": close_a, "high": close_a, "low": close_a, "close": close_a})
-        # B：今天触板未封（最高=涨停价，收盘回落）
+        # B：今天触板未封（最高=涨停价 13.2，收盘回落 12）——昨收 12，涨停价 13.2
         pct_b = 10.0 if last else base_pct
         close_b = 12.0
         high_b = 13.2 if last else close_b
+        pre_b = 12.0 if last else close_b
         rows.append({"ts_code": "B", "trade_date": d, "pct_chg": pct_b,
-                     "open": close_b, "high": high_b, "low": close_b, "close": close_b})
+                     "pre_close": pre_b, "open": close_b, "high": high_b,
+                     "low": close_b, "close": close_b})
         # C：今天跌停封死
         pct_c = -10.0 if last else base_pct
         close_c = 9.0

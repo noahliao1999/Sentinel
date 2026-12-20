@@ -91,3 +91,58 @@ def is_sealed_limit_down(pct_chg, low, close, ts_code: str, name: str = "") -> b
         return abs(float(close) - float(low)) < 0.005
     except (TypeError, ValueError):
         return False
+
+
+def limit_status(pre_close, high, low, close, ts_code: str, name: str = "",
+                 open_price=None) -> dict:
+    """按真实涨跌停价判定状态（唯一口径），供打板池/情绪面板共用。
+
+    与「涨幅达阈值」的区别：必须最高价/最低价真正触及按昨收算出的涨停价/跌停价，
+    涨 5.26% 但没到涨停价的 ST 股不会被误判成涨停。主板 ST 若价格越过 5% 区间，
+    说明该股实际按 10% 交易（如退市整理期），自动改用 10% 档位。
+
+    返回 up_lim/down_lim、touch_up/touch_down、sealed_up/sealed_down、
+    broken_up/broken_down、one_word_up/one_word_down、t_word；昨收无效时全部为空/False。
+    open_price 缺省按收盘价处理（此时一字板判定仍正确，T 字板不可用）。
+    """
+    empty = {
+        "up_lim": None, "down_lim": None,
+        "touch_up": False, "touch_down": False,
+        "sealed_up": False, "sealed_down": False,
+        "broken_up": False, "broken_down": False,
+        "one_word_up": False, "one_word_down": False, "t_word": False,
+    }
+    try:
+        pc = float(pre_close)
+        hi, lo, cl = float(high), float(low), float(close)
+        op = float(close) if open_price is None else float(open_price)
+    except (TypeError, ValueError):
+        return empty
+    if pc != pc or pc <= 0 or any(v != v for v in (hi, lo, cl)):
+        return empty
+
+    prices = limit_prices(pc, ts_code, name)
+    if prices is None:
+        return empty
+    up_lim, down_lim = prices
+    if limit_ratio(ts_code, name) == 0.05 and (hi > up_lim + 0.005 or lo < down_lim - 0.005):
+        alt = limit_prices_for_ratio(pc, 0.10)
+        if alt is not None:
+            up_lim, down_lim = alt
+    if hi > up_lim + 0.005 or lo < down_lim - 0.005:
+        return empty  # 越出所有档位（新股无涨跌幅等），不算涨跌停
+
+    touch_up = abs(hi - up_lim) < 0.005
+    touch_down = abs(lo - down_lim) < 0.005
+    sealed_up = touch_up and abs(cl - up_lim) < 0.005
+    sealed_down = touch_down and abs(cl - down_lim) < 0.005
+    return {
+        "up_lim": up_lim, "down_lim": down_lim,
+        "touch_up": touch_up, "touch_down": touch_down,
+        "sealed_up": sealed_up, "sealed_down": sealed_down,
+        "broken_up": touch_up and not sealed_up,
+        "broken_down": touch_down and not sealed_down,
+        "one_word_up": sealed_up and abs(op - up_lim) < 0.005 and abs(lo - up_lim) < 0.005,
+        "one_word_down": sealed_down and abs(op - down_lim) < 0.005 and abs(hi - down_lim) < 0.005,
+        "t_word": sealed_up and abs(op - hi) < 0.005 and lo < hi - 0.005,
+    }

@@ -46,12 +46,14 @@ def test_limitup_list_detects_sealed_and_boards():
     day = date(2025, 3, 3)
     prev = date(2025, 2, 28)
     today = frame_for(day, [
-        {"ts_code": "000001.SZ", "pct_chg": 10.0, "close": 10.0, "high": 10.0, "amount": 500000},
-        {"ts_code": "000002.SZ", "pct_chg": 10.01, "close": 10.0, "high": 10.2, "amount": 900000},  # 未封板
+        # pre_close=9 → 涨停价 9.9，收盘=最高=9.9 才算封板
+        {"ts_code": "000001.SZ", "pre_close": 9.0, "pct_chg": 10.0, "close": 9.9, "open": 9.9, "high": 9.9, "low": 9.5, "amount": 500000},
+        # 最高触及 9.9 但收 9.5：触板未封
+        {"ts_code": "000002.SZ", "pre_close": 9.0, "pct_chg": 5.56, "close": 9.5, "open": 9.0, "high": 9.9, "low": 9.0, "amount": 900000},
         {"ts_code": "000003.SZ", "pct_chg": 4.0},
     ])
     history = frame_for(prev, [
-        {"ts_code": "000001.SZ", "pct_chg": 10.0, "close": 9.0, "high": 9.0},
+        {"ts_code": "000001.SZ", "pre_close": 8.18, "pct_chg": 10.0, "close": 9.0, "open": 9.0, "high": 9.0, "low": 8.5},
     ])
 
     def fake_frame(d):
@@ -116,15 +118,15 @@ def test_leaders_list_includes_sector_strength_fields():
     day = date(2025, 3, 3)
     prev = date(2025, 2, 28)
     today = frame_for(day, [
-        {"ts_code": "000001.SZ", "pct_chg": 10.0, "close": 10.0, "high": 10.0},  # 封板（龙头）
-        {"ts_code": "000002.SZ", "pct_chg": 10.0, "close": 10.0, "high": 10.0},  # 封板
-        {"ts_code": "000003.SZ", "pct_chg": 10.0, "close": 10.0, "high": 10.2},  # 触板未封
+        {"ts_code": "000001.SZ", "pre_close": 9.0, "pct_chg": 10.0, "close": 9.9, "open": 9.9, "high": 9.9, "low": 9.5},  # 封板（龙头）
+        {"ts_code": "000002.SZ", "pre_close": 9.0, "pct_chg": 10.0, "close": 9.9, "open": 9.9, "high": 9.9, "low": 9.5},  # 封板
+        {"ts_code": "000003.SZ", "pre_close": 9.0, "pct_chg": 5.56, "close": 9.5, "open": 9.0, "high": 9.9, "low": 9.0},  # 触板未封
         {"ts_code": "600001.SH", "pct_chg": 2.0, "close": 9.5},
         {"ts_code": "600002.SH", "pct_chg": 1.0, "close": 9.5},
         {"ts_code": "600003.SH", "pct_chg": 0.5, "close": 9.5},
     ])
     history = frame_for(prev, [
-        {"ts_code": "000001.SZ", "pct_chg": 10.0, "close": 9.0, "high": 9.0},
+        {"ts_code": "000001.SZ", "pre_close": 8.18, "pct_chg": 10.0, "close": 9.0, "open": 9.0, "high": 9.0, "low": 8.5},
     ])
     industries = {
         "000001.SZ": "银行", "000002.SZ": "银行", "000003.SZ": "银行",
@@ -163,7 +165,7 @@ def test_leaders_list_includes_sector_strength_fields():
     assert bank["leader"]["ts_code"] == "000001.SZ"
     assert bank["leader"]["boards"] == 2
     # 5 日涨幅：银行 8→10 = +25%；医药 10→~1.17 = 跌
-    assert bank["pct_5d"] == 25.0
+    assert bank["pct_5d"] == 22.08   # 8→9.9（涨停价 9.9）
     assert next(s for s in result["sectors"] if s["industry"] == "医药")["pct_5d"] < 0
     assert bank["hot_days_5d"] == 4      # 近5个交易日里有4天银行排前5（2/24~2/27）
     assert "连板" in result["note"]
@@ -172,8 +174,8 @@ def test_leaders_list_includes_sector_strength_fields():
 def test_limitup_list_reports_broken_and_max_board():
     day = date(2025, 3, 3)
     today = frame_for(day, [
-        {"ts_code": "000001.SZ", "pct_chg": 10.0, "close": 10.0, "high": 10.0},
-        {"ts_code": "000002.SZ", "pct_chg": 10.01, "close": 10.0, "high": 10.2},  # 炸板
+        {"ts_code": "000001.SZ", "pre_close": 9.0, "pct_chg": 10.0, "close": 9.9, "open": 9.9, "high": 9.9, "low": 9.5},
+        {"ts_code": "000002.SZ", "pre_close": 9.0, "pct_chg": 5.56, "close": 9.5, "open": 9.0, "high": 9.9, "low": 9.0},  # 炸板
     ])
     with patch.object(market, "_day_frame", return_value=today), \
          patch.object(market, "_trading_days_around", return_value=[day]), \

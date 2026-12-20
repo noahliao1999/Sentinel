@@ -17,32 +17,41 @@ from datetime import date
 
 import pandas as pd
 
-from ..market_rules import (
-    is_limit_down, is_limit_up, is_sealed_limit_down, is_sealed_limit_up,
-)
+from ..market_rules import limit_status
 
 STREAK_LOOKBACK = 15     # 连板高度最多往前数多少个交易日
 RECENT_DEFAULT = 10
 
 
 def _threshold_rows(group: pd.DataFrame, names: dict[str, str]):
-    """返回当日 (涨停掩码, 跌停掩码, 触板未封涨停掩码, 封板掩码, 封死跌停掩码)."""
+    """返回当日 (涨幅, 代码, 触涨停, 触跌停, 封涨停, 封死跌停) 掩码。
+
+    统一走 market_rules.limit_status：按昨收算出真实涨停价，最高价触及才算涨停、
+    收盘封在涨停价才算封板；主板 ST 股价越过 5% 区间自动按 10% 档。避免旧的
+    「涨幅≥4.8% 就算 ST 涨停」把只涨 5%~7% 的 ST 股误判成涨停/封板。
+    """
     pct = pd.to_numeric(group["pct_chg"], errors="coerce").tolist()
     high = pd.to_numeric(group["high"], errors="coerce").tolist()
     low = pd.to_numeric(group["low"], errors="coerce").tolist()
     close = pd.to_numeric(group["close"], errors="coerce").tolist()
     codes = group["ts_code"].astype(str).tolist()
+    if "pre_close" in group.columns:
+        pre = pd.to_numeric(group["pre_close"], errors="coerce").tolist()
+    else:
+        pre = [None] * len(codes)
     hit_up, hit_down, sealed_up, sealed_down = [], [], [], []
     for i, code in enumerate(codes):
-        nm = names.get(code, "")
-        up = is_limit_up(pct[i], code, nm)
-        down = is_limit_down(pct[i], code, nm)
-        sup = is_sealed_limit_up(pct[i], high[i], close[i], code, nm)
-        sdn = is_sealed_limit_down(pct[i], low[i], close[i], code, nm)
-        hit_up.append(up)
-        hit_down.append(down)
-        sealed_up.append(sup)
-        sealed_down.append(sdn)
+        if pd.isna(pre[i]) and pd.notna(pct[i]) and pd.notna(close[i]):
+            # 缺昨收（合成测试/数据缺失）：用涨幅反推昨收，保证价格口径可用
+            pre_i = close[i] / (1.0 + pct[i] / 100.0) if pct[i] > -100 else None
+        else:
+            pre_i = pre[i]
+        st = limit_status(pre_i, high[i], low[i], close[i], code,
+                          names.get(code, ""))
+        hit_up.append(st["touch_up"])
+        hit_down.append(st["touch_down"])
+        sealed_up.append(st["sealed_up"])
+        sealed_down.append(st["sealed_down"])
     return pct, codes, hit_up, hit_down, sealed_up, sealed_down
 
 
