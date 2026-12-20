@@ -1325,6 +1325,7 @@ class LimitUpTrackSnapshot {
     required this.fromEastmoney,
     required this.note,
     required this.summary,
+    required this.breakdown,
     required this.items,
     required this.history,
   });
@@ -1336,6 +1337,7 @@ class LimitUpTrackSnapshot {
   final bool fromEastmoney;
   final String note;
   final LimitUpTrackSummary summary;
+  final LimitUpTrackBreakdown breakdown;
   final List<LimitUpTrackItem> items;
   final List<LimitUpTrackDay> history;
 
@@ -1351,6 +1353,10 @@ class LimitUpTrackSnapshot {
       fromEastmoney: json['from_eastmoney'] == true,
       note: json['note']?.toString() ?? '',
       summary: LimitUpTrackSummary.fromJson(sum),
+      breakdown: json['breakdown'] is Map
+          ? LimitUpTrackBreakdown.fromJson(
+              Map<String, dynamic>.from(json['breakdown'] as Map))
+          : const LimitUpTrackBreakdown(),
       items: ((json['items'] as List?) ?? [])
           .whereType<Map>()
           .map((e) => LimitUpTrackItem.fromJson(Map<String, dynamic>.from(e)))
@@ -1359,6 +1365,72 @@ class LimitUpTrackSnapshot {
           .whereType<Map>()
           .map((e) => LimitUpTrackDay.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
+    );
+  }
+}
+
+/// 昨日追踪按梯队/封板类型拆分的单组表现。
+class LimitUpTrackBucket {
+  LimitUpTrackBucket({
+    required this.key,
+    required this.label,
+    required this.total,
+    required this.traded,
+    required this.promotedCount,
+    required this.promotionRate,
+    required this.brokenCount,
+    required this.avgPct,
+    required this.redRate,
+    required this.avgOpenPct,
+  });
+
+  final String key;
+  final String label;
+  final int total;
+  final int traded;
+  final int promotedCount;
+  final double promotionRate;
+  final int brokenCount;
+  final double? avgPct;
+  final double redRate;
+  final double? avgOpenPct;
+
+  factory LimitUpTrackBucket.fromJson(Map<String, dynamic> json) =>
+      LimitUpTrackBucket(
+        key: json['key']?.toString() ?? '',
+        label: json['label']?.toString() ?? '',
+        total: asInt(json['total']),
+        traded: asInt(json['traded']),
+        promotedCount: asInt(json['promoted_count']),
+        promotionRate: asDouble(json['promotion_rate']),
+        brokenCount: asInt(json['broken_count']),
+        avgPct: _nullableDouble(json['avg_pct']),
+        redRate: asDouble(json['red_rate']),
+        avgOpenPct: _nullableDouble(json['avg_open_pct']),
+      );
+}
+
+/// 昨日梯队赚钱效应：boards=按昨日连板高度，types=按昨日封板类型。
+class LimitUpTrackBreakdown {
+  const LimitUpTrackBreakdown({
+    this.boards = const [],
+    this.types = const [],
+  });
+
+  final List<LimitUpTrackBucket> boards;
+  final List<LimitUpTrackBucket> types;
+
+  bool get isEmpty => boards.isEmpty && types.isEmpty;
+
+  factory LimitUpTrackBreakdown.fromJson(Map<String, dynamic> json) {
+    List<LimitUpTrackBucket> parse(String key) => ((json[key] as List?) ?? [])
+        .whereType<Map>()
+        .map((e) =>
+            LimitUpTrackBucket.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    return LimitUpTrackBreakdown(
+      boards: parse('boards'),
+      types: parse('types'),
     );
   }
 }

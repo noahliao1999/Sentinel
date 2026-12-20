@@ -46,6 +46,32 @@ final trackSnapshotJson = {
     'limit_down_count': 1, 'limit_down_rate': 25.0,
     'big_drop_count': 1, 'big_drop_rate': 25.0,
   },
+  'breakdown': {
+    'boards': [
+      {
+        'key': '1', 'label': '首板', 'total': 2, 'traded': 2,
+        'promoted_count': 0, 'promotion_rate': 0.0, 'broken_count': 1,
+        'avg_pct': -2.5, 'red_rate': 50.0, 'avg_open_pct': -1.5,
+      },
+      {
+        'key': '2', 'label': '2板', 'total': 1, 'traded': 1,
+        'promoted_count': 1, 'promotion_rate': 100.0, 'broken_count': 0,
+        'avg_pct': 10.0, 'red_rate': 100.0, 'avg_open_pct': 9.95,
+      },
+    ],
+    'types': [
+      {
+        'key': 'one_word', 'label': '一字板', 'total': 1, 'traded': 1,
+        'promoted_count': 1, 'promotion_rate': 100.0, 'broken_count': 0,
+        'avg_pct': 10.0, 'red_rate': 100.0, 'avg_open_pct': 9.95,
+      },
+      {
+        'key': 'normal', 'label': '普通封板', 'total': 2, 'traded': 2,
+        'promoted_count': 0, 'promotion_rate': 0.0, 'broken_count': 1,
+        'avg_pct': -2.5, 'red_rate': 50.0, 'avg_open_pct': -1.5,
+      },
+    ],
+  },
   'items': [
     {
       'code': '000586', 'ts_code': '000586.SZ', 'name': '汇源通信', 'industry': '通信',
@@ -379,6 +405,15 @@ void main() {
     expect(find.text('25.0%'), findsWidgets);
     expect(find.text('炸板率'), findsWidgets);
     expect(find.text('全部有今日行情'), findsOneWidget);
+
+    // 分梯队/分封板类型拆解
+    expect(find.text('昨日梯队赚钱效应'), findsOneWidget);
+    expect(find.text('首板'), findsOneWidget);
+    expect(find.text('2板'), findsOneWidget);
+    expect(find.text('普通封板'), findsOneWidget);
+    expect(find.text('一字板'), findsWidgets);
+    expect(find.text('-2.50%'), findsWidgets);
+    expect(find.text('平均开盘'), findsWidgets);
 
     // 筛选 chip 与明细状态
     expect(find.text('全部 3'), findsOneWidget);

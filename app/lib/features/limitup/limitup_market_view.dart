@@ -1216,6 +1216,10 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _trackPulse(t),
+        if (!t.breakdown.isEmpty) ...[
+          const SizedBox(height: 10),
+          _trackBreakdown(t.breakdown),
+        ],
         const SizedBox(height: 10),
         _trackSection(t),
         if (t.history.isNotEmpty) ...[
@@ -1305,6 +1309,115 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
                 color: (s.avgOpenPct ?? 0) >= 0 ? AppColors.up : AppColors.down,
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 昨日梯队赚钱效应：按连板高度/封板类型拆分，回答"打首板还是接力、一字能否接"。
+  Widget _trackBreakdown(LimitUpTrackBreakdown bd) {
+    final rows = <LimitUpTrackBucket>[...bd.boards, ...bd.types];
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: const [
+              Text('昨日梯队赚钱效应',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.inkSoft)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '按昨日连板高度与封板类型拆分：看打首板还是接力、一字/回封能否接',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: AppColors.muted),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          FitDataTable(
+            minTableWidth: 640,
+            horizontalPadding: 4,
+            child: DataTable(
+              columnSpacing: 16,
+              horizontalMargin: 12,
+              headingTextStyle: _headingStyle,
+              dataRowMinHeight: 32,
+              dataRowMaxHeight: 36,
+              columns: const [
+                DataColumn(label: Text('分组')),
+                DataColumn(label: Text('只数')),
+                DataColumn(label: Text('晋级率')),
+                DataColumn(label: Text('平均涨幅')),
+                DataColumn(label: Text('收红率')),
+                DataColumn(label: Text('炸板')),
+                DataColumn(label: Text('平均开盘')),
+              ],
+              rows: rows.map((x) {
+                final avg = x.avgPct;
+                final openPct = x.avgOpenPct;
+                return DataRow(cells: [
+                  DataCell(Text(x.label,
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.inkSoft))),
+                  DataCell(Text('${x.total} 只',
+                      style: AppTheme.number.copyWith(fontSize: 12))),
+                  DataCell(Text('${x.promotionRate.toStringAsFixed(1)}%',
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: x.promotionRate >= 25
+                              ? AppColors.up
+                              : (x.promotionRate <= 10
+                                  ? AppColors.down
+                                  : AppColors.inkSoft)))),
+                  DataCell(Text(avg == null ? '—' : signedPct(avg),
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: avg == null
+                              ? AppColors.muted
+                              : (avg >= 0 ? AppColors.up : AppColors.down)))),
+                  DataCell(Text('${x.redRate.toStringAsFixed(1)}%',
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          color: x.redRate >= 50
+                              ? AppColors.up
+                              : AppColors.down))),
+                  DataCell(Text('${x.brokenCount}',
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          color: x.brokenCount > 0
+                              ? AppColors.warn
+                              : AppColors.muted))),
+                  DataCell(Text(openPct == null ? '—' : signedPct(openPct),
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          color: (openPct ?? 0) >= 0
+                              ? AppColors.up
+                              : AppColors.down))),
+                ]);
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '晋级率分母为该组昨日涨停只数；平均涨幅/收红率/平均开盘只统计有今日行情的股票。',
+            style: TextStyle(fontSize: 10, color: AppColors.muted),
           ),
         ],
       ),
