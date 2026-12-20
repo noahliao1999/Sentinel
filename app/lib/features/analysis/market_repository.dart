@@ -912,6 +912,8 @@ class PoolDetail {
     this.firstTime = '',
     this.lastTime = '',
     this.fundWan,
+    this.fundRatioPct,
+    this.floatMvYi,
     this.amountWan,
     this.stat = '',
     this.turnoverRate,
@@ -927,6 +929,8 @@ class PoolDetail {
   final String firstTime;
   final String lastTime;
   final double? fundWan;
+  final double? fundRatioPct;
+  final double? floatMvYi;
   final double? amountWan;
   final String stat;
   final double? turnoverRate;
@@ -942,6 +946,11 @@ class PoolDetail {
         firstTime: json['first_time']?.toString() ?? '',
         lastTime: json['last_time']?.toString() ?? '',
         fundWan: json['fund_wan'] == null ? null : asDouble(json['fund_wan']),
+        fundRatioPct: json['fund_ratio_pct'] == null
+            ? null
+            : asDouble(json['fund_ratio_pct']),
+        floatMvYi:
+            json['float_mv_yi'] == null ? null : asDouble(json['float_mv_yi']),
         amountWan: json['amount_wan'] == null ? null : asDouble(json['amount_wan']),
         stat: json['stat']?.toString() ?? '',
         turnoverRate:

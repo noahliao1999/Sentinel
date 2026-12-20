@@ -295,6 +295,8 @@ final detailJson = {
     'first_time': '09:25:00',
     'last_time': '09:25:00',
     'fund_wan': 3499.3,
+    'fund_ratio_pct': 0.46,
+    'float_mv_yi': 75.62,
     'amount_wan': 91656.4,
     'stat': '9天5板',
     'turnover_rate': 12.1,
@@ -334,8 +336,12 @@ void main() {
     expect(find.text('160 例'), findsOneWidget);
     expect(find.text('55%–70%'), findsOneWidget);
 
-    // 当日打板明细（从列表移到这里）
+    // 当日打板明细（从列表移到这里），含封单比与流通市值
     expect(find.text('当日打板明细'), findsOneWidget);
+    expect(find.text('封单比'), findsOneWidget);
+    expect(find.text('0.46%'), findsOneWidget);
+    expect(find.text('流通市值'), findsOneWidget);
+    expect(find.text('76亿'), findsOneWidget);
     expect(find.text('09:25:00'), findsWidgets);
     expect(find.text('3499万'), findsOneWidget);
 

@@ -376,12 +376,22 @@ def _pool_detail(ts: str, target: date) -> dict:
         for item in snap.get(key) or []:
             if str(item.get("ts_code") or "").split(".")[0] != code6:
                 continue
+            fund = item.get("fund_wan")
+            mv = item.get("float_mv_yi")
+            ratio = None
+            try:
+                if fund is not None and mv:
+                    ratio = round(float(fund) / (float(mv) * 10000.0) * 100.0, 2)
+            except (TypeError, ValueError, ZeroDivisionError):
+                ratio = None
             return {
                 "available": True,
                 "pool": label,
                 "first_time": item.get("first_time") or "",
                 "last_time": item.get("last_time") or "",
-                "fund_wan": item.get("fund_wan"),
+                "fund_wan": fund,
+                "fund_ratio_pct": ratio,
+                "float_mv_yi": mv,
                 "amount_wan": item.get("amount_wan"),
                 "stat": item.get("stat") or "",
                 "turnover_rate": item.get("turnover_rate"),

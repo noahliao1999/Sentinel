@@ -223,6 +223,15 @@ class _StockDetailPageState extends State<StockDetailPage> {
             _kv('首次封板', p.firstTime.isEmpty ? '—' : p.firstTime),
             _kv('最后封板', p.lastTime.isEmpty ? '—' : p.lastTime),
             _kv('封单额', amountLabel(p.fundWan)),
+            _kv('封单比',
+                p.fundRatioPct == null
+                    ? '—'
+                    : '${p.fundRatioPct!.toStringAsFixed(2)}%',
+                color: (p.fundRatioPct ?? 0) >= 1.0 ? AppColors.warn : null),
+            _kv('流通市值',
+                p.floatMvYi == null
+                    ? '—'
+                    : '${p.floatMvYi!.toStringAsFixed(0)}亿'),
             _kv('成交额', amountLabel(p.amountWan)),
             _kv('换手%',
                 p.turnoverRate == null ? '—' : p.turnoverRate!.toStringAsFixed(1)),

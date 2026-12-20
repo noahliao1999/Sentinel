@@ -122,6 +122,7 @@ def test_pool_detail_maps_board_item_and_degrades():
             "ts_code": "002045.SZ", "first_time": "09:25:00", "last_time": "09:25:00",
             "fund_wan": 3499.3, "amount_wan": 91656.4, "stat": "9天5板",
             "turnover_rate": 12.1, "open_times": 0, "boards": 3, "days": None,
+            "float_mv_yi": 75.62,
         }],
         "broken_up": [], "limit_down": [], "broken_down": [],
     }
@@ -130,6 +131,7 @@ def test_pool_detail_maps_board_item_and_degrades():
     assert out["available"] and out["pool"] == "涨停板"
     assert out["first_time"] == "09:25:00"
     assert out["fund_wan"] == 3499.3 and out["stat"] == "9天5板"
+    assert out["fund_ratio_pct"] == 0.46 and out["float_mv_yi"] == 75.62
     assert out["note"] == "来自东方财富盘后榜单"
 
     with patch("backend.app.core.analysis.limit_pools.pools", return_value=snap):
