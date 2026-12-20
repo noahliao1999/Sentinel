@@ -58,6 +58,7 @@ class WatchCounts(BaseModel):
     watch: int
     observe: int
     solid: int
+    pool: int = 0        # 关注池 = 重点 + 关注
 
 
 class WatchlistReport(BaseModel):

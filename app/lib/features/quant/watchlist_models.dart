@@ -163,6 +163,7 @@ class WatchlistReport {
     required this.watchCount,
     required this.observeCount,
     required this.solidCount,
+    required this.poolCount,
     required this.items,
     required this.baselineWinRatePct,
     required this.baselineCount,
@@ -184,6 +185,9 @@ class WatchlistReport {
   final int watchCount;
   final int observeCount;
   final int solidCount;
+
+  /// 关注池 = 重点 + 关注（初筛通过但赢面未达标的「观察」不纳入）。
+  final int poolCount;
   final List<WatchItem> items;
   final double baselineWinRatePct;
   final int baselineCount;
@@ -208,6 +212,9 @@ class WatchlistReport {
       watchCount: asInt(counts['watch']),
       observeCount: asInt(counts['observe']),
       solidCount: asInt(counts['solid']),
+      poolCount: counts['pool'] == null
+          ? asInt(counts['focus']) + asInt(counts['watch'])
+          : asInt(counts['pool']),
       items: ((json['items'] as List?) ?? const [])
           .whereType<Map>()
           .map((e) => WatchItem.fromJson(Map<String, dynamic>.from(e)))

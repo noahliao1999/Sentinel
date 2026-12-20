@@ -249,7 +249,7 @@ class _QuantPageState extends State<QuantPage> {
     final report = _report;
     return SectionCard(
       title: '下一交易日关注池',
-      subtitle: '目标日收盘后通过策略筛选的票，按「重点 / 关注 / 观察」排序；点行看个股详情',
+      subtitle: '先用策略初筛，再按历史同类信号赢面定级；只有「重点 / 关注」算关注池，「观察」是初筛通过但赢面未达标，不纳入；点行看个股详情',
       action: FilledButton.icon(
         onPressed: _busy || _booting ? null : () => _runWatchlist(),
         icon: _busy
@@ -315,7 +315,7 @@ class _QuantPageState extends State<QuantPage> {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  '正在用历史数据筛选关注池并计算同类信号胜率，首次约 20 秒…',
+                  '正在用历史数据初筛并计算同类信号胜率，首次约 20 秒…',
                   style: TextStyle(fontSize: 12, color: AppColors.muted),
                 ),
               ],
@@ -387,26 +387,30 @@ class _QuantPageState extends State<QuantPage> {
       spacing: 12,
       runSpacing: 12,
       children: [
-        StatTile(label: '关注池', value: '${report.total} 只'),
+        StatTile(
+          label: '关注池',
+          value: '${report.poolCount} 只',
+          hint: '重点 + 关注，明日重点盯',
+        ),
         StatTile(
           label: '重点',
           value: '${report.focusCount} 只',
           color: AppColors.up,
-          hint: '赢面较高且样本充足',
+          hint: '样本≥8、胜率≥60%、置信下界≥50%',
         ),
         StatTile(
           label: '关注',
           value: '${report.watchCount} 只',
           color: AppColors.warn,
-          hint: '赢面一般或择时降级',
+          hint: '赢面及格或样本不足 / 择时降级',
         ),
         StatTile(
-          label: '观察',
+          label: '观察（不纳入）',
           value: '${report.observeCount} 只',
           color: AppColors.muted,
-          hint: '样本不足 / 赢面偏低',
+          hint: '初筛通过但历史赢面未达标',
         ),
-        StatTile(label: '样本充足', value: '${report.solidCount} 只'),
+        StatTile(label: '初筛通过', value: '${report.total} 只'),
       ],
     );
   }
@@ -431,7 +435,7 @@ class _QuantPageState extends State<QuantPage> {
         Wrap(
           spacing: 8,
           children: [
-            chip(null, '全部', report.total),
+            chip(null, '初筛全部', report.total),
             chip('focus', '重点', report.focusCount),
             chip('watch', '关注', report.watchCount),
             chip('observe', '观察', report.observeCount),
@@ -692,8 +696,10 @@ class _QuantPageState extends State<QuantPage> {
     final lv = report.levels;
     final parts = <String>[
       report.note,
-      '等级规则：重点＝历史胜率≥60% 且 盈亏比≥1.2（或全胜）、样本≥${report.minSamples} 次；'
-          '关注＝胜率≥50% 或大盘择时未走强降级；观察＝样本不足 / 胜率偏低 / 当日涨停封板。',
+      '等级规则：重点＝历史同类信号≥8 次、胜率≥60%、单笔期望>0、盈亏比≥1.2（或全胜）、'
+          '胜率 95% 置信下界≥50%，且大盘择时允许；关注＝胜率≥50%、期望>0、置信下界≥40%，'
+          '或赢面达标但样本不足 / 择时未走强；观察＝样本不足 / 置信下界不足 / 期望为负 / 胜率偏低 / 当日涨停封板。'
+          '关注池只算重点+关注，观察不纳入。',
       '参考价位：${lv.entryNote}；止损 -${lv.stopLossPct.toStringAsFixed(1)}%、'
           '止盈 +${lv.takeProfitPct.toStringAsFixed(1)}%、最长持有 ${lv.maxHoldDays} 个交易日；'
           '支撑/压力取近 ${lv.supportWindow} 日低/高点。',

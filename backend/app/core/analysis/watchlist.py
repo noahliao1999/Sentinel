@@ -8,12 +8,17 @@
 口径（与选股/回测/出手胜率完全一致）：
 - 候选 = 目标日通过 screen_batch.passed_set 的票（目标日默认最新交易日收盘）；
 - 历史胜率/期望等统计直接取 signal_odds.analyze 结果，不含目标日当天（结果未知）；
+- 「关注池」= 重点 + 关注；初筛通过但历史赢面不达标的归入「观察」，不纳入关注池。
 - 关注等级为透明规则，不引入黑箱打分：
   · 目标日涨停封板 → 观察（次日很难按收盘价买到）；
   · 历史样本不足（< MIN_SAMPLES）→ 观察；
-  · 历史赢面较高（胜率≥60% 且 盈亏比≥1.2 或全胜）且市场环境允许 → 重点；
-  · 赢面较高但择时未走强 → 关注（降一档）；
-  · 赢面一般（胜率≥50%）→ 关注；其余 → 观察。
+  · 重点：样本≥8 次、胜率≥60%、单笔期望>0、盈亏比≥1.2（或全胜）、
+    且胜率 95% 置信下界≥50%，市场环境允许 → 重点；
+  · 赢面达到重点标准但择时未走强 → 关注（降一档）；
+  · 关注：样本≥MIN_SAMPLES、胜率≥50%、单笔期望>0、置信下界≥40%；
+  · 其余（胜率偏低 / 期望为负 / 置信下界不足）→ 观察。
+- 注意：本地日线不含量比/换手率，策略里「有没有人买」一关未参与否决，初筛偏宽，
+  因此必须用历史同类信号赢面（含置信下界）把名单收敛。
 - 参考价位：买入参考价 = 目标日收盘价（策略本身是尾盘买入），止损/止盈按当前风控参数
   从参考价推算；支撑/压力按当前价格参数取近 N 日低/高点。非实时行情，不构成投资建议。
 """
@@ -36,6 +41,11 @@ GRADE_WATCH = "watch"
 GRADE_OBSERVE = "observe"
 GRADE_TEXT = {GRADE_FOCUS: "重点", GRADE_WATCH: "关注", GRADE_OBSERVE: "观察"}
 _GRADE_ORDER = {GRADE_FOCUS: 0, GRADE_WATCH: 1, GRADE_OBSERVE: 2}
+
+# 定级门槛（收紧口径：把「初筛通过」收敛成真正值得看的关注池）
+FOCUS_MIN_SAMPLES = 8      # 重点至少 8 次历史同类信号
+FOCUS_MIN_CI_LOW = 50.0    # 重点：胜率 95% 置信下界 ≥50%
+WATCH_MIN_CI_LOW = 40.0    # 关注：胜率 95% 置信下界 ≥40%
 
 
 @dataclass
@@ -112,15 +122,27 @@ class WatchlistResult:
     note: str = ""
 
 
-def _verdict(win_rate: float, profit_factor: float | None, sample_warning: bool) -> str:
-    """与前端 oddsVerdict 一致的大白话赢面判断。"""
-    if sample_warning:
-        return "warn"
-    if win_rate >= 60 and (profit_factor is None or profit_factor >= 1.2):
-        return "good"
-    if win_rate >= 50:
-        return "mid"
-    return "bad"
+def _strong_signal(*, signal_count: int, win_rate_pct: float,
+                   profit_factor: float | None, expectancy_pct: float,
+                   win_rate_ci_low_pct: float) -> bool:
+    """是否达到重点标准：样本够、胜率够、期望为正、盈亏比合格且置信下界够高。"""
+    return (
+        signal_count >= FOCUS_MIN_SAMPLES
+        and win_rate_pct >= 60
+        and expectancy_pct > 0
+        and (profit_factor is None or profit_factor >= 1.2)
+        and win_rate_ci_low_pct >= FOCUS_MIN_CI_LOW
+    )
+
+
+def _decent_signal(*, win_rate_pct: float, expectancy_pct: float,
+                   win_rate_ci_low_pct: float) -> bool:
+    """是否达到关注标准：胜率过半、期望为正、置信下界不低于门槛。"""
+    return (
+        win_rate_pct >= 50
+        and expectancy_pct > 0
+        and win_rate_ci_low_pct >= WATCH_MIN_CI_LOW
+    )
 
 
 def _signed(v: float) -> str:
@@ -129,21 +151,56 @@ def _signed(v: float) -> str:
 
 def grade_for(*, sealed_up: bool, sample_warning: bool, win_rate_pct: float,
               profit_factor: float | None, regime_ok: bool,
-              signal_count: int, min_samples: int) -> tuple[str, str]:
+              signal_count: int, min_samples: int,
+              win_rate_ci_low_pct: float = 0.0,
+              expectancy_pct: float = 0.0) -> tuple[str, str]:
     """透明定级规则：返回 (等级, 大白话原因)。不引入黑箱打分。"""
     if sealed_up:
         return GRADE_OBSERVE, "今日涨停封板，次日很难按收盘价买到，先观察"
     if sample_warning:
         return GRADE_OBSERVE, (f"历史同类信号只有 {signal_count} 次"
                                f"（少于 {min_samples} 次），样本不足只作观察")
-    verdict = _verdict(win_rate_pct, profit_factor, sample_warning)
-    if verdict == "good" and regime_ok:
-        return GRADE_FOCUS, "历史同类信号赢面较高、样本充足，市场环境允许出手"
-    if verdict == "good":
-        return GRADE_WATCH, "历史赢面较高，但大盘择时未走强，按策略降为关注"
-    if verdict == "mid":
-        return GRADE_WATCH, "历史同类信号赢面一般"
-    return GRADE_OBSERVE, "历史同类信号赢面偏低"
+    strong = _strong_signal(
+        signal_count=signal_count, win_rate_pct=win_rate_pct,
+        profit_factor=profit_factor, expectancy_pct=expectancy_pct,
+        win_rate_ci_low_pct=win_rate_ci_low_pct,
+    )
+    if strong and regime_ok:
+        return GRADE_FOCUS, (
+            f"历史同类信号 {signal_count} 次、胜率 {win_rate_pct:.0f}%"
+            f"（置信下界 {win_rate_ci_low_pct:.0f}%）、单笔期望 {expectancy_pct:+.1f}%，"
+            "赢面较高且样本充足，市场环境允许出手"
+        )
+    if strong:
+        return GRADE_WATCH, (
+            f"历史同类信号 {signal_count} 次、胜率 {win_rate_pct:.0f}% 达标，"
+            "但大盘择时未走强，按策略降为关注"
+        )
+    if signal_count < FOCUS_MIN_SAMPLES and win_rate_pct >= 60:
+        return GRADE_WATCH, (
+            f"历史同类信号只有 {signal_count} 次（重点需至少 {FOCUS_MIN_SAMPLES} 次），"
+            "赢面看似不错但样本不够，先降为关注"
+        )
+    if win_rate_ci_low_pct < WATCH_MIN_CI_LOW and win_rate_pct >= 50:
+        return GRADE_OBSERVE, (
+            f"历史胜率 {win_rate_pct:.0f}% 但 95% 置信下界只有 {win_rate_ci_low_pct:.0f}%"
+            f"（低于 {WATCH_MIN_CI_LOW:.0f}%），赢面不确定，只作观察"
+        )
+    if expectancy_pct <= 0:
+        return GRADE_OBSERVE, (
+            f"历史单笔期望 {expectancy_pct:+.1f}% 不为正，赢面不足以出手，只作观察"
+        )
+    if _decent_signal(win_rate_pct=win_rate_pct, expectancy_pct=expectancy_pct,
+                      win_rate_ci_low_pct=win_rate_ci_low_pct):
+        return GRADE_WATCH, (
+            f"历史同类信号 {signal_count} 次、胜率 {win_rate_pct:.0f}%、"
+            f"单笔期望 {expectancy_pct:+.1f}%，赢面一般（置信下界未到重点的 "
+            f"{FOCUS_MIN_CI_LOW:.0f}%），列为关注"
+        )
+    return GRADE_OBSERVE, (
+        f"历史同类信号 {signal_count} 次、胜率 {win_rate_pct:.0f}%、"
+        f"单笔期望 {expectancy_pct:+.1f}%，赢面偏低，只作观察"
+    )
 
 
 def _levels(params: StrategyParams) -> WatchLevels:
@@ -211,7 +268,7 @@ def build(data: pd.DataFrame, target_day: date,
         regime_note=regime_note,
         levels=levels,
         items=[],
-        counts={"total": 0, "focus": 0, "watch": 0, "observe": 0, "solid": 0},
+        counts={"total": 0, "focus": 0, "watch": 0, "observe": 0, "solid": 0, "pool": 0},
         baseline_win_rate_pct=base.baseline_win_rate_pct,
         baseline_count=base.baseline_count,
         baseline_expectancy_pct=base.baseline_expectancy_pct,
@@ -304,6 +361,8 @@ def build(data: pd.DataFrame, target_day: date,
             regime_ok=regime_ok,
             signal_count=c.signal_count,
             min_samples=base.min_samples,
+            win_rate_ci_low_pct=c.win_rate_ci_low_pct,
+            expectancy_pct=c.expectancy_pct,
         )
 
         pf = c.profit_factor
@@ -362,17 +421,25 @@ def build(data: pd.DataFrame, target_day: date,
         -x.signal_count,
         x.ts_code,
     ))
+    focus_n = sum(1 for x in items if x.grade == GRADE_FOCUS)
+    watch_n = sum(1 for x in items if x.grade == GRADE_WATCH)
+    observe_n = sum(1 for x in items if x.grade == GRADE_OBSERVE)
     counts = {
         "total": len(items),
-        "focus": sum(1 for x in items if x.grade == GRADE_FOCUS),
-        "watch": sum(1 for x in items if x.grade == GRADE_WATCH),
-        "observe": sum(1 for x in items if x.grade == GRADE_OBSERVE),
+        "focus": focus_n,
+        "watch": watch_n,
+        "observe": observe_n,
         "solid": sum(1 for x in items if not x.sample_warning),
+        "pool": focus_n + watch_n,  # 关注池 = 重点 + 关注（观察不纳入）
     }
     note = (
         f"数据截至 {target_day.isoformat()} 收盘，以下名单供下一交易日参考。"
-        "参考买入价 = 筛选日收盘价（策略按尾盘信号买入），止损/止盈按当前风控参数推算；"
-        "历史胜率只统计目标日之前的同类信号。非实时行情，不构成投资建议。"
+        f"策略初筛通过 {len(items)} 只，按历史同类信号赢面定级后纳入关注池 "
+        f"{focus_n + watch_n} 只（重点 {focus_n} / 关注 {watch_n}），其余 {observe_n} 只"
+        "赢面未达标归入观察。本地日线不含量比/换手率，策略里「有没有人买」一关未参与否决，"
+        "初筛偏宽，请以定级结果为准。参考买入价 = 筛选日收盘价（策略按尾盘信号买入），"
+        "止损/止盈按当前风控参数推算；历史胜率只统计目标日之前的同类信号。"
+        "非实时行情，不构成投资建议。"
     )
     return WatchlistResult(
         as_of=base.as_of,

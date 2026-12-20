@@ -108,6 +108,9 @@ Map<String, dynamic> _report({List<Map<String, dynamic>>? items}) {
       'watch': list.where((e) => e['grade'] == 'watch').length,
       'observe': list.where((e) => e['grade'] == 'observe').length,
       'solid': list.where((e) => e['sample_warning'] != true).length,
+      'pool': list
+          .where((e) => e['grade'] == 'focus' || e['grade'] == 'watch')
+          .length,
     },
     'items': list,
     'baseline_win_rate_pct': 39.2,
@@ -210,6 +213,10 @@ void main() {
     expect(find.textContaining('数据截至 2026-12-18 收盘'), findsWidgets);
     expect(find.text('大盘择时：允许出手'), findsOneWidget);
     expect(find.textContaining('全市场同类基准 39.2%'), findsOneWidget);
+    // 关注池只算重点+关注（2 只），初筛通过 3 只，观察不纳入
+    expect(find.text('2 只'), findsOneWidget);
+    expect(find.text('3 只'), findsOneWidget);
+    expect(find.text('观察（不纳入）'), findsOneWidget);
     expect(watchlistCalls, 1);
 
     // 默认停在「重点」页签：只有重点票显示
@@ -231,7 +238,7 @@ void main() {
     expect(find.text('2 次 · 样本不足'), findsOneWidget);
 
     // 搜索：按名称过滤
-    await tester.tap(find.text('全部 3'));
+    await tester.tap(find.text('初筛全部 3'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '动娱');
     await tester.pumpAndSettle();

@@ -98,22 +98,26 @@ def test_build_watch_item_profile_and_levels():
 
 
 def test_grade_rules_are_transparent():
-    kw = dict(signal_count=10, min_samples=5)
+    kw = dict(signal_count=10, min_samples=5, win_rate_ci_low_pct=55.0,
+              expectancy_pct=2.0)
     g, reason = wl.grade_for(sealed_up=True, sample_warning=False, win_rate_pct=80,
                              profit_factor=2.0, regime_ok=True, **kw)
     assert g == wl.GRADE_OBSERVE and "涨停封板" in reason
 
     g, reason = wl.grade_for(sealed_up=False, sample_warning=True, win_rate_pct=80,
                              profit_factor=2.0, regime_ok=True, signal_count=2,
-                             min_samples=5)
+                             min_samples=5, win_rate_ci_low_pct=55.0,
+                             expectancy_pct=2.0)
     assert g == wl.GRADE_OBSERVE and "样本不足" in reason
 
+    # 重点：样本≥8、胜率≥60%、期望>0、盈亏比≥1.2、置信下界≥50%
     g, reason = wl.grade_for(sealed_up=False, sample_warning=False, win_rate_pct=60,
                              profit_factor=1.2, regime_ok=True, **kw)
     assert g == wl.GRADE_FOCUS
+    assert "赢面较高" in reason and "置信下界" in reason
 
-    # 全胜（没有亏损样本）按盈亏比无穷处理，仍可进重点
-    g, _ = wl.grade_for(sealed_up=False, sample_warning=False, win_rate_pct=60,
+    # 全胜（没有亏损样本）按盈亏比无穷处理，样本达标时可进重点
+    g, _ = wl.grade_for(sealed_up=False, sample_warning=False, win_rate_pct=100,
                         profit_factor=None, regime_ok=True, **kw)
     assert g == wl.GRADE_FOCUS
 
@@ -126,6 +130,34 @@ def test_grade_rules_are_transparent():
     g, reason = wl.grade_for(sealed_up=False, sample_warning=False, win_rate_pct=70,
                              profit_factor=2.0, regime_ok=False, **kw)
     assert g == wl.GRADE_WATCH and "择时" in reason
+
+    # 样本只有 5 次（< 8）即使全胜也不进重点，降为关注
+    g, reason = wl.grade_for(sealed_up=False, sample_warning=False, win_rate_pct=100,
+                             profit_factor=None, regime_ok=True, signal_count=5,
+                             min_samples=5, win_rate_ci_low_pct=56.6,
+                             expectancy_pct=9.0)
+    assert g == wl.GRADE_WATCH and "样本" in reason
+
+    # 置信下界不足 50%（小样本）→ 不进重点；但 ≥40% 可列关注
+    g, _ = wl.grade_for(sealed_up=False, sample_warning=False, win_rate_pct=65,
+                        profit_factor=2.0, regime_ok=True, signal_count=10,
+                        min_samples=5, win_rate_ci_low_pct=45.0,
+                        expectancy_pct=2.0)
+    assert g == wl.GRADE_WATCH
+
+    # 置信下界不足 40% → 观察
+    g, reason = wl.grade_for(sealed_up=False, sample_warning=False, win_rate_pct=55,
+                             profit_factor=2.0, regime_ok=True, signal_count=10,
+                             min_samples=5, win_rate_ci_low_pct=35.0,
+                             expectancy_pct=2.0)
+    assert g == wl.GRADE_OBSERVE and "置信下界" in reason
+
+    # 期望不为正 → 观察
+    g, reason = wl.grade_for(sealed_up=False, sample_warning=False, win_rate_pct=55,
+                             profit_factor=1.5, regime_ok=True, signal_count=10,
+                             min_samples=5, win_rate_ci_low_pct=45.0,
+                             expectancy_pct=-0.3)
+    assert g == wl.GRADE_OBSERVE and "期望" in reason
 
     g, _ = wl.grade_for(sealed_up=False, sample_warning=False, win_rate_pct=40,
                         profit_factor=1.0, regime_ok=True, **kw)
@@ -145,7 +177,7 @@ def test_sorted_by_grade_then_win_rate(monkeypatch):
     res = wl.build(df, target)
     assert [x.ts_code for x in res.items] == codes
     assert [x.grade for x in res.items] == [wl.GRADE_FOCUS, wl.GRADE_WATCH, wl.GRADE_OBSERVE]
-    assert res.counts == {"total": 3, "focus": 1, "watch": 1, "observe": 1, "solid": 2}
+    assert res.counts == {"total": 3, "focus": 1, "watch": 1, "observe": 1, "solid": 2, "pool": 2}
 
 
 def test_regime_filter_downgrades_focus(monkeypatch):
