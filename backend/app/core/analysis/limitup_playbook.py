@@ -228,6 +228,15 @@ def _position_map(bias: str, grade_key: str) -> tuple[str, str, str]:
     return "0成（只观察）", "0成", "0成"
 
 
+def _cap_pct(bias: str, grade_key: str) -> int:
+    """单选该标的的仓位上限（占总资产百分比整数，20 表示 2 成）：与强势档一致。"""
+    if bias == "focus":
+        return {"ice": 10, "cool": 20, "warm": 30, "hot": 20}.get(grade_key, 10)
+    if bias == "watch":
+        return 10
+    return 0
+
+
 def _score(item: dict, grade: str, odds: dict | None, temp: dict,
            bucket: dict | None, heat: dict | None, market_max_board: int) -> tuple[int, str]:
     """综合评分 → 优先级：重点（focus）/ 观察（watch）/ 回避（avoid）。"""
@@ -522,6 +531,8 @@ def _build_plan(item: dict, ctx: dict, odds: dict | None, heat: dict | None) -> 
         "setup_label": setup_label,
         "bias": bias,
         "bias_label": BIAS_LABELS[bias],
+        "max_position_pct": _cap_pct(bias, str(temp.get("grade_key") or "")),
+        "max_position_text": strong_pos,
         "score": score,
         "summary": summary,
         "auction": {

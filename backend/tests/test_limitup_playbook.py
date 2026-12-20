@@ -91,6 +91,8 @@ def test_plan_one_word_high_board():
                           {"count": 2, "max_boards": 3, "one_word": 0})
     assert plan["setup"] == "one_word_high" and plan["setup_label"] == "一字高标"
     assert plan["bias"] == "focus" and plan["bias_label"] == "重点"
+    # 数值仓位上限（占总资产百分比，供一键建仓按真实账户资金计算股数）：偏冷档重点股 ≤2 成 = 20%
+    assert plan["max_position_pct"] == 20 and plan["max_position_text"] == "≤2成"
     assert plan["seal_grade"] == "strong" and plan["seal_ratio_pct"] == 0.46
     # 竞价阈值与金额参考线（昨日成交额的 5%）
     auc = plan["auction"]
@@ -237,3 +239,13 @@ def test_playbook_api_endpoint_and_code_filter():
         assert body["plan"] is None and body["plans"] == []
         assert "不在 2026-12-18 涨停板池中" in body["note"]
     analysis_api._limitup_playbook_cached.cache_clear()
+
+
+def test_cap_pct_by_bias_and_temperature():
+    assert pb._cap_pct("focus", "ice") == 10
+    assert pb._cap_pct("focus", "cool") == 20
+    assert pb._cap_pct("focus", "warm") == 30
+    assert pb._cap_pct("focus", "hot") == 20
+    assert pb._cap_pct("focus", "") == 10
+    assert pb._cap_pct("watch", "warm") == 10
+    assert pb._cap_pct("avoid", "warm") == 0
