@@ -6,6 +6,8 @@ import '../../core/format.dart';
 import '../../core/ui.dart';
 import '../analysis/market_repository.dart';
 import '../limitup/limit_pool_logic.dart';
+import '../macro/macro_page.dart';
+import '../macro/macro_sections.dart';
 import '../settings/settings_page.dart';
 
 /// 共用个股详情页：打板、龙头、量化候选、持仓等任何入口都可进入。
@@ -830,230 +832,12 @@ class _MacroCardState extends State<_MacroCard> {
     }
   }
 
-  Color _pctColor(double? v) {
-    if (v == null) return AppColors.muted;
-    if (v > 0) return AppColors.up;
-    if (v < 0) return AppColors.down;
-    return AppColors.muted;
-  }
-
-  String _pct(double? v) => v == null ? '—' : signedPct(v);
-
-  String _bp(double? v) {
-    if (v == null) return '—';
-    final sign = v > 0 ? '+' : '';
-    return '$sign${v.toStringAsFixed(1)}bp';
-  }
-
-  Widget _overseas(MacroSnapshot s) {
-    final o = s.overseas;
-    final t = o.treasury;
-    final fed = s.fedNews;
-    if (!o.available && o.indices.isEmpty && fed.items.isEmpty) {
-      return Text(o.note.isEmpty ? '海外数据暂不可用' : o.note,
-          style: const TextStyle(fontSize: 11, color: AppColors.muted));
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (o.indices.isNotEmpty)
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            children: o.indices
-                .map((i) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceAlt,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(i.name,
-                              style: const TextStyle(fontSize: 10, color: AppColors.muted)),
-                          const SizedBox(height: 2),
-                          Text(_pct(i.pct),
-                              style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: _pctColor(i.pct))),
-                        ],
-                      ),
-                    ))
-                .toList(),
-          ),
-        if (t.available && t.yields.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(
-            t.yields
-                .map((y) => '${y.term.replaceFirst('美债', '')} '
-                    '${y.yieldPct == null ? '—' : '${y.yieldPct!.toStringAsFixed(2)}%'}'
-                    ' ${_bp(y.changeBp)}')
-                .join(' · '),
-            style: const TextStyle(fontSize: 11, color: AppColors.inkSoft),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '10Y-2Y 利差 ${t.spread10y2y == null ? '—' : '${t.spread10y2y!.toStringAsFixed(2)}%'}'
-            ' · 中美10年利差 ${t.cnUs10ySpread == null ? '—' : '${t.cnUs10ySpread!.toStringAsFixed(2)}%'}',
-            style: const TextStyle(fontSize: 10, color: AppColors.muted),
-          ),
-        ] else if (t.note.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text(t.note, style: const TextStyle(fontSize: 10, color: AppColors.muted)),
-        ],
-        if (fed.event != null) ...[
-          const SizedBox(height: 6),
-          Text(
-            '美联储动向（按标题识别）：${fed.event!.stance} · ${fed.event!.title}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 10, color: AppColors.warn),
-          ),
-        ],
-        if (fed.items.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          ...fed.items.take(3).map((n) => Padding(
-                padding: const EdgeInsets.only(bottom: 3),
-                child: Text('· ${n.title}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 10, color: AppColors.inkSoft)),
-              )),
-        ] else if (fed.note.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(fed.note, style: const TextStyle(fontSize: 10, color: AppColors.muted)),
-        ],
-      ],
-    );
-  }
-
-  Widget _section(String title, Widget child) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
-                    color: AppColors.inkSoft)),
-            const SizedBox(height: 6),
-            child,
-          ],
-        ),
-      );
-
-  Widget _indices(MacroSnapshot s) {
-    if (!s.indices.available || s.indices.items.isEmpty) {
-      return Text(s.indices.note.isEmpty ? '指数数据暂不可用' : s.indices.note,
-          style: const TextStyle(fontSize: 11, color: AppColors.muted));
-    }
-    return Wrap(
-      spacing: 10,
-      runSpacing: 8,
-      children: [
-        ...s.indices.items.map((i) => Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceAlt,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(i.name, style: const TextStyle(fontSize: 10, color: AppColors.muted)),
-                  const SizedBox(height: 2),
-                  Text(_pct(i.pct),
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
-                          color: _pctColor(i.pct))),
-                ],
-              ),
-            )),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceAlt,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('两市成交', style: TextStyle(fontSize: 10, color: AppColors.muted)),
-              const SizedBox(height: 2),
-              Text(s.indices.volume.totalYi == null
-                      ? '—'
-                      : '${s.indices.volume.totalYi!.toStringAsFixed(0)}亿',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
-                      color: AppColors.ink)),
-              Text('量能 ${_pct(s.indices.volume.changePct)}',
-                  style: TextStyle(fontSize: 10, color: _pctColor(s.indices.volume.changePct))),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _funds(MacroSnapshot s) {
-    final main = s.funds.mainFlow;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (main != null)
-          Text('主力净流入 ${main.netYi == null ? '—' : '${main.netYi!.toStringAsFixed(1)}亿'}'
-              ' · 净占比 ${_pct(main.netPct)}',
-              style: TextStyle(fontSize: 11, color: _pctColor(main.netYi))),
-        if (main == null)
-          Text('主力资金流暂不可用', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
-        const SizedBox(height: 3),
-        Text('北向资金：${s.funds.northbound.available ? '可用' : '未披露'}'
-            ' · 融资余额：${s.funds.margin.available ? '可用' : '未披露'}',
-            style: const TextStyle(fontSize: 10, color: AppColors.muted)),
-      ],
-    );
-  }
-
-  Widget _emotion(MacroSnapshot s) {
-    if (!s.emotion.available) {
-      return Text(s.emotion.note.isEmpty ? '情绪结构暂不可用' : s.emotion.note,
-          style: const TextStyle(fontSize: 11, color: AppColors.muted));
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('涨停 ${s.emotion.limitUp} · 跌停 ${s.emotion.limitDown} · '
-            '封板 ${s.emotion.sealedUp} · 炸板 ${s.emotion.broken} · '
-            '最高 ${s.emotion.maxBoard}板',
-            style: const TextStyle(fontSize: 11, color: AppColors.inkSoft)),
-        const SizedBox(height: 3),
-        Text('炸板率 ${s.emotion.brokenRate?.toStringAsFixed(1) ?? '—'}% · '
-            '宽度 ${s.emotion.breadthPct?.toStringAsFixed(1) ?? '—'}% · '
-            '昨涨停溢价 ${_pct(s.emotion.premiumPct)} · '
-            '择时 ${s.emotion.regime.isEmpty ? '—' : s.emotion.regime}',
-            style: const TextStyle(fontSize: 10, color: AppColors.muted)),
-        if (s.emotion.regimeNote.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(s.emotion.regimeNote,
-              style: const TextStyle(fontSize: 10, color: AppColors.warn)),
-        ],
-      ],
-    );
-  }
-
-  Widget _news(MacroSnapshot s) {
-    if (!s.news.available || s.news.items.isEmpty) {
-      return Text(s.news.note.isEmpty ? '目标日及之前暂无宏观快讯' : s.news.note,
-          style: const TextStyle(fontSize: 11, color: AppColors.muted));
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: s.news.items.take(5).map((n) => Padding(
-            padding: const EdgeInsets.only(bottom: 3),
-            child: Text('· ${n.title}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 10, color: AppColors.inkSoft)),
-          )).toList(),
+  void _openMacroPage() {
+    openMacroPage(
+      context,
+      baseUrl: widget.baseUrl,
+      day: widget.day,
+      repository: widget.repository,
     );
   }
 
@@ -1063,11 +847,22 @@ class _MacroCardState extends State<_MacroCard> {
     final needsConfig = _reviewError != null && _reviewError!.contains('配置大模型');
     return SectionCard(
       title: '大盘情绪背景',
-      subtitle: '${widget.day ?? '最近交易日'} · 宏观视角 · 公开资讯仅作参考',
-      action: OutlinedButton.icon(
-        icon: Icon(_interpreting ? Icons.hourglass_top : Icons.travel_explore, size: 14),
-        label: Text(_interpreting ? '解读中…' : '宏观解读'),
-        onPressed: (_interpreting || _loading || s == null) ? null : _interpret,
+      subtitle: '${widget.day ?? '最近交易日'} · 市场温度 + 宏观视角 · 公开资讯仅作参考',
+      action: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          OutlinedButton.icon(
+            icon: const Icon(Icons.thermostat, size: 14),
+            label: const Text('完整大盘情绪'),
+            onPressed: _openMacroPage,
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            icon: Icon(_interpreting ? Icons.hourglass_top : Icons.travel_explore, size: 14),
+            label: Text(_interpreting ? '解读中…' : '宏观解读'),
+            onPressed: (_interpreting || _loading || s == null) ? null : _interpret,
+          ),
+        ],
       ),
       children: [
         if (_loading)
@@ -1078,11 +873,15 @@ class _MacroCardState extends State<_MacroCard> {
         else if (_error != null)
           NoticeBanner(text: _error!, color: AppColors.muted)
         else if (s != null) ...[
-          _section('指数与量能', _indices(s)),
-          _section('资金流向', _funds(s)),
-          _section('海外与美联储', _overseas(s)),
-          _section('情绪结构', _emotion(s)),
-          _section('消息与政策', _news(s)),
+          macroSection(
+            '市场温度',
+            TemperatureSummary(temp: s.temperature, onOpen: _openMacroPage),
+          ),
+          macroSection('指数与量能', MacroIndicesBlock(snap: s)),
+          macroSection('资金流向', MacroFundsBlock(snap: s)),
+          macroSection('海外与美联储', MacroOverseasBlock(snap: s)),
+          macroSection('情绪结构', MacroEmotionBlock(snap: s)),
+          macroSection('消息与政策', MacroNewsBlock(snap: s)),
           const SizedBox(height: 4),
           Text(s.note, style: const TextStyle(fontSize: 9, color: AppColors.muted)),
           if (_reviewError != null) ...[

@@ -23,15 +23,21 @@ abstract class MarketDataState<T extends StatefulWidget> extends State<T> {
 
   Future<void> initRepository();
 
+  /// 可选：打开时优先选中的交易日（需在本地交易日列表中，否则回退最近一日）。
+  String? get initialDay => null;
+
   Future<void> _loadDays() async {
     setState(() => loading = true);
     try {
       await initRepository();
       final list = await repo.tradingDays();
       if (!mounted) return;
+      final preferred = initialDay;
       setState(() {
         days = list;
-        selectedDay = list.isEmpty ? null : list.last;
+        selectedDay = list.isEmpty
+            ? null
+            : (preferred != null && list.contains(preferred) ? preferred : list.last);
         error = null;
       });
       await reload();

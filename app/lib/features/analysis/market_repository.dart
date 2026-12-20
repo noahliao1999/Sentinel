@@ -93,6 +93,10 @@ class MarketRepository {
     return MacroSnapshot.fromJson(_asMap(data));
   }
 
+  /// 大盘情绪独立解读（不带个股）：由模型结合市场温度与全部宏观维度分析。
+  Future<AiReview> macroReview({String? day}) =>
+      aiReview('', day: day, focus: 'macro');
+
   /// 大模型研判：把详情页的本地真实统计交给用户自配模型分析。
   /// focus=macro 时由模型从宏观角度解读大盘环境与消息面。
   Future<AiReview> aiReview(String code,
@@ -266,6 +270,7 @@ class MacroSnapshot {
     required this.note,
     required this.overseas,
     required this.fedNews,
+    required this.temperature,
   });
 
   final String date;
@@ -277,6 +282,7 @@ class MacroSnapshot {
   final String note;
   final MacroOverseas overseas;
   final MacroFedNews fedNews;
+  final MarketTemperature temperature;
 
   factory MacroSnapshot.fromJson(Map<String, dynamic> json) {
     final idx = json['indices'] is Map ? Map<String, dynamic>.from(json['indices']) : <String, dynamic>{};
@@ -286,6 +292,9 @@ class MacroSnapshot {
     final dims = json['dimensions'] is Map ? Map<String, dynamic>.from(json['dimensions']) : <String, dynamic>{};
     final ov = json['overseas'] is Map ? Map<String, dynamic>.from(json['overseas']) : <String, dynamic>{};
     final fed = json['fed_news'] is Map ? Map<String, dynamic>.from(json['fed_news']) : <String, dynamic>{};
+    final temp = json['temperature'] is Map
+        ? Map<String, dynamic>.from(json['temperature'])
+        : <String, dynamic>{};
     return MacroSnapshot(
       date: json['date']?.toString() ?? '',
       indices: MacroIndices.fromJson(idx),
@@ -296,8 +305,138 @@ class MacroSnapshot {
       note: json['note']?.toString() ?? '',
       overseas: MacroOverseas.fromJson(ov),
       fedNews: MacroFedNews.fromJson(fed),
+      temperature: temp.isEmpty
+          ? MarketTemperature.unavailable()
+          : MarketTemperature.fromJson(temp),
     );
   }
+}
+
+/// 市场温度：0-100 八维度加权刻度 + 四档定性 + 最近交易日序列。
+/// 全部按目标日及之前数据计算；单项不可用时按可用维度权重归一，不编造数值。
+class MarketTemperature {
+  MarketTemperature({
+    required this.available,
+    required this.date,
+    required this.score,
+    required this.grade,
+    required this.gradeKey,
+    required this.summary,
+    required this.change,
+    required this.dimensions,
+    required this.weightsCovered,
+    required this.history,
+    required this.rule,
+    required this.note,
+  });
+
+  final bool available;
+  final String date;
+  final double? score;
+  final String grade;
+  final String gradeKey;
+  final String summary;
+  final double? change;
+  final List<TemperatureDim> dimensions;
+  final int weightsCovered;
+  final List<TemperaturePoint> history;
+  final String rule;
+  final String note;
+
+  factory MarketTemperature.unavailable() => MarketTemperature(
+        available: false,
+        date: '',
+        score: null,
+        grade: '',
+        gradeKey: '',
+        summary: '',
+        change: null,
+        dimensions: const [],
+        weightsCovered: 0,
+        history: const [],
+        rule: '',
+        note: '',
+      );
+
+  factory MarketTemperature.fromJson(Map<String, dynamic> json) => MarketTemperature(
+        available: json['available'] == true,
+        date: json['date']?.toString() ?? '',
+        score: asDouble(json['score']),
+        grade: json['grade']?.toString() ?? '',
+        gradeKey: json['grade_key']?.toString() ?? '',
+        summary: json['summary']?.toString() ?? '',
+        change: asDouble(json['change']),
+        dimensions: ((json['dimensions'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => TemperatureDim.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        weightsCovered: asInt(json['weights_covered']),
+        history: ((json['history'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => TemperaturePoint.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        rule: json['rule']?.toString() ?? '',
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+/// 温度的一个分项：权重、得分、读数与规则说明。
+class TemperatureDim {
+  TemperatureDim({
+    required this.key,
+    required this.name,
+    required this.weight,
+    required this.score,
+    required this.available,
+    required this.value,
+    required this.desc,
+    required this.level,
+    required this.levelKey,
+  });
+
+  final String key;
+  final String name;
+  final int weight;
+  final double? score;
+  final bool available;
+  final String value;
+  final String desc;
+  final String level;
+  final String levelKey;
+
+  factory TemperatureDim.fromJson(Map<String, dynamic> json) => TemperatureDim(
+        key: json['key']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        weight: asInt(json['weight']),
+        score: asDouble(json['score']),
+        available: json['available'] == true,
+        value: json['value']?.toString() ?? '',
+        desc: json['desc']?.toString() ?? '',
+        level: json['level']?.toString() ?? '—',
+        levelKey: json['level_key']?.toString() ?? 'na',
+      );
+}
+
+/// 温度历史序列中的一天。
+class TemperaturePoint {
+  TemperaturePoint({
+    required this.day,
+    required this.score,
+    required this.grade,
+    required this.gradeKey,
+  });
+
+  final String day;
+  final double? score;
+  final String grade;
+  final String gradeKey;
+
+  factory TemperaturePoint.fromJson(Map<String, dynamic> json) => TemperaturePoint(
+        day: json['day']?.toString() ?? '',
+        score: asDouble(json['score']),
+        grade: json['grade']?.toString() ?? '',
+        gradeKey: json['grade_key']?.toString() ?? '',
+      );
 }
 
 /// 海外市场与美联储：美元指数/恒生/美股三大涨跌幅 + 美债收益率与日变动。

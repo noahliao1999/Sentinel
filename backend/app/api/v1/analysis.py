@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 
 from data.service import DataService
 
-from ...core.analysis import limit_pools, market, market_macro, sentiment
+from ...core.analysis import limit_pools, market, market_macro, market_temperature, sentiment
 from ...services import news_service
 from ...services.token_store import load_token
 
@@ -166,9 +166,39 @@ def market_watch(codes: str = "", day: date | None = None):
         raise HTTPException(status_code=500, detail=f"读取行情失败：{exc}")
 
 
+def _pool_override(sm: dict | None) -> dict | None:
+    """从情绪面板（已并入打板四池同源口径）提取目标日覆盖项；字段不全返回 None。"""
+    if not sm:
+        return None
+    keys = ("limit_up", "sealed_up", "broken", "limit_down", "max_board")
+    if not all(sm.get(k) is not None for k in keys):
+        return None
+    return {k: sm[k] for k in keys}
+
+
+@router.get("/market/temperature")
+def market_temperature_snapshot(day: date | None = None, history: int = 20):
+    """市场温度：0-100 八维度加权刻度 + 四档定性 + 最近 history 个交易日序列。
+
+    本地真实日线 + 东财历史指数/资金流；当日涨跌停/连板与打板四池同源，
+    历史日按本地日线近似；严格按目标日及之前数据计算，不含未来信息。
+    """
+    target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
+    hist = max(5, min(int(history), 40))
+    override = None
+    try:
+        override = _pool_override(_sentiment_cached(target.isoformat(), 10, 20))
+    except Exception:
+        override = None
+    return market_temperature.snapshot(target.isoformat(), history=hist,
+                                       today_override=override)
+
+
 @router.get("/market/macro")
 def market_macro_snapshot(day: date | None = None, news: bool = True):
-    """大盘宏观快照：指数与量能、资金流向、情绪结构、消息与政策。
+    """大盘情绪快照：市场温度、指数与量能、资金流向、情绪结构、消息与政策、海外与美联储。
 
     指数/资金流按目标日真实历史接口取数；情绪结构复用本地打板池同源口径；
     消息面抓公开资讯（news=false 可关闭以加速）。单项失败只降级该项，不编造数值。
@@ -183,8 +213,10 @@ def market_macro_snapshot(day: date | None = None, news: bool = True):
         raise HTTPException(status_code=500, detail=f"计算大盘宏观数据失败：{exc}")
 
     # 情绪结构：复用与打板页同源的情绪面板（涨停/跌停/炸板/连板/宽度/溢价/择时）
+    sm_snapshot = None
     try:
         sm = _sentiment_cached(day_iso, 10, 20)
+        sm_snapshot = sm
         out["emotion"] = {
             "available": True,
             "涨停家数": sm.get("limit_up"), "跌停家数": sm.get("limit_down"),
@@ -199,6 +231,15 @@ def market_macro_snapshot(day: date | None = None, news: bool = True):
     except Exception as exc:
         out["emotion"] = {"available": False, "note": f"情绪结构计算失败：{type(exc).__name__}"}
 
+    # 市场温度：八维度加权刻度，目标日与情绪结构/打板四池同源
+    try:
+        out["temperature"] = market_temperature.snapshot(
+            day_iso, history=20, today_override=_pool_override(sm_snapshot))
+    except Exception as exc:
+        out["temperature"] = {"available": False,
+                              "note": f"市场温度计算失败：{type(exc).__name__}",
+                              "dimensions": [], "history": []}
+
     # 消息与政策 + 海外与美联储
     out["news"] = (news_service.macro_news(day_iso) if news else
                    {"available": False, "items": [], "note": "本次未请求消息面"})
@@ -209,6 +250,7 @@ def market_macro_snapshot(day: date | None = None, news: bool = True):
         out["overseas"] = {"available": False, "indices": [], "treasury": {"available": False},
                            "note": "未返回海外数据"}
     out["dimensions"] = {
+        "市场温度": out["temperature"].get("available", False),
         "指数与量能": out["indices"]["available"],
         "资金流向": out["funds"]["available"],
         "情绪结构": out["emotion"]["available"],

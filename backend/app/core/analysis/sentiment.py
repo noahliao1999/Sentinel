@@ -140,17 +140,45 @@ def compute(frame: pd.DataFrame, day: date, names: dict[str, str] | None = None,
     daily_mean = d.groupby("trade_date")["pct_chg"].mean().reindex(days)
 
     day_idx = days.index(day)
-    # 需要逐行统计的日期：最近 recent 天 + 之前一天（算昨日封板溢价）+ 连板回溯窗口
-    need_start = max(0, day_idx - max(recent, STREAK_LOOKBACK) - 1)
+    # 需要逐行统计的日期：最近 recent 天 + 各自连板回溯窗口 + 更早一天算昨日封板溢价。
+    # 最近 recent 天里每一天都要能往前数满 STREAK_LOOKBACK 个交易日，否则
+    # 历史连板高度会被截断（市场温度历史序列也直接复用这里的 max_board）。
+    need_start = max(0, day_idx - recent + 1 - STREAK_LOOKBACK)
     need_days = days[need_start:day_idx + 1]
     stats_map = {dt: _day_stats(by_day[dt], names) for dt in need_days}
+    sealed_by_day = {dt: stats_map[dt]["sealed_up_codes"] for dt in need_days}
 
-    # 最近 recent 个交易日的情绪序列
+    def _max_board_for(dt: date) -> tuple[int, dict]:
+        """某日封板股的连板高度与梯队（只回看该日之前的封板记录，防未来函数）。"""
+        idx = days.index(dt)
+        prev_days = [x for x in days[max(0, idx - STREAK_LOOKBACK):idx] if x in sealed_by_day]
+        dist = {"1": 0, "2": 0, "3+": 0}
+        mx = 0
+        for code in stats_map[dt]["sealed_up_codes"]:
+            streak = 1
+            for pd_ in reversed(prev_days):  # 从近到远
+                if code in sealed_by_day[pd_]:
+                    streak += 1
+                else:
+                    break
+            mx = max(mx, streak)
+            if streak == 1:
+                dist["1"] += 1
+            elif streak == 2:
+                dist["2"] += 1
+            else:
+                dist["3+"] += 1
+        return mx, dist
+
+    # 最近 recent 个交易日的情绪序列（含当日）
     recent_list = []
-    for i, dt in enumerate(days[max(0, day_idx - recent + 1):day_idx + 1]):
+    recent_start = max(0, day_idx - recent + 1)
+    for i, dt in enumerate(days[recent_start:day_idx + 1]):
         st = stats_map[dt]
-        prev_day = days[days.index(dt) - 1] if days.index(dt) > 0 else None
+        pos = days.index(dt)
+        prev_day = days[pos - 1] if pos > 0 else None
         prev_sealed = stats_map[prev_day]["sealed_up_codes"] if prev_day in stats_map else set()
+        day_board, _ = _max_board_for(dt)
         recent_list.append({
             "day": dt.isoformat(),
             "limit_up": st["hit_up"],
@@ -163,6 +191,7 @@ def compute(frame: pd.DataFrame, day: date, names: dict[str, str] | None = None,
             "down": st["down"],
             "breadth_pct": st["breadth_pct"],
             "avg_pct": st["avg_pct"],
+            "max_board": day_board,
         })
 
     today = stats_map[day]
@@ -170,24 +199,7 @@ def compute(frame: pd.DataFrame, day: date, names: dict[str, str] | None = None,
     prev_sealed = stats_map[prev_day]["sealed_up_codes"] if prev_day in stats_map else set()
 
     # 连板梯队：当日封板股往前数连续封板交易日
-    sealed_by_day = {dt: stats_map[dt]["sealed_up_codes"] for dt in need_days}
-    streak_days = [dt for dt in days[max(0, day_idx - STREAK_LOOKBACK):day_idx] if dt in sealed_by_day]
-    board_dist = {"1": 0, "2": 0, "3+": 0}
-    max_board = 0
-    for code in today["sealed_up_codes"]:
-        streak = 1
-        for dt in reversed(streak_days):  # 从近到远
-            if code in sealed_by_day[dt]:
-                streak += 1
-            else:
-                break
-        max_board = max(max_board, streak)
-        if streak == 1:
-            board_dist["1"] += 1
-        elif streak == 2:
-            board_dist["2"] += 1
-        else:
-            board_dist["3+"] += 1
+    max_board, board_dist = _max_board_for(day)
 
     regime = _index_regime(days[:day_idx + 1], daily_mean.iloc[:day_idx + 1], ma_window)
     premium = _premium(today, prev_sealed)

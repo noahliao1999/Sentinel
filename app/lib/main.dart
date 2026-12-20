@@ -6,6 +6,7 @@ import 'core/local_store.dart';
 import 'features/funds/funds_page.dart';
 import 'features/leaders/leaders_page.dart';
 import 'features/limitup/limitup_page.dart';
+import 'features/macro/macro_page.dart';
 import 'features/quant/quant_page.dart';
 import 'features/settings/settings_page.dart';
 
@@ -47,6 +48,10 @@ class _SentinelAppState extends State<SentinelApp> {
         icon: Icon(Icons.bolt_outlined),
         selectedIcon: Icon(Icons.bolt),
         label: Text('打板')),
+    NavigationRailDestination(
+        icon: Icon(Icons.thermostat_outlined),
+        selectedIcon: Icon(Icons.thermostat),
+        label: Text('大盘情绪')),
     NavigationRailDestination(
         icon: Icon(Icons.account_balance_wallet_outlined),
         selectedIcon: Icon(Icons.account_balance_wallet),
@@ -162,6 +167,7 @@ class _SentinelAppState extends State<SentinelApp> {
                   QuantPage(store: widget.store),
                   LeadersPage(store: widget.store),
                   LimitUpPage(store: widget.store),
+                  MacroPage(store: widget.store),
                   FundsPage(store: widget.store),
                 ],
               ),

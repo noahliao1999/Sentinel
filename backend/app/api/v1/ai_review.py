@@ -17,7 +17,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ...core.analysis import market_macro, next_limit
+from ...core.analysis import market_macro, market_temperature, next_limit
 from ...core.analysis import return_distribution as dist_module
 from ...services import llm_store, news_service
 
@@ -26,36 +26,38 @@ router = APIRouter(prefix="/analysis/stock", tags=["个股详情"])
 SYSTEM_PROMPT = (
     "你是 A 股短线交易研究员。用户会提供一只股票某交易日的本地真实日线统计、"
     "次日涨停经验概率、资金/技术/情绪三维分数、按同状态历史样本计算的次日涨幅分布，"
-    "以及当日大盘宏观环境（指数与量能、资金流向、情绪结构、海外市场与美债/美联储动态）"
-    "和该股/大盘/美联储的公开消息面。"
+    "以及当日大盘环境（市场温度 0-100 八维度加权刻度、指数与量能、资金流向、情绪结构、"
+    "海外市场与美债/美联储动态）和该股/大盘/美联储的公开消息面。"
     "请严格基于给出的数据做研判，不要编造没有提供的数值；消息面只作辅助参考，"
     "注意其发布时间不得晚于目标日。输出简洁的中文 markdown，包含："
     "① 次日上涨/下跌的概率判断与依据（引用具体数值）；"
     "② 资金面、技术面、情绪面各自的关键信号；"
-    "③ 大盘环境对该股的影响（宏观、海外/美联储与消息面）；"
+    "③ 大盘环境对该股的影响（结合市场温度读数与分项、海外/美联储与消息面）；"
     "④ 风险提示与次日盯盘触发条件。"
     "明确说明历史概率是经验频率而非预测、消息面未经核实，不构成投资建议。控制在 550 字以内。"
 )
 
 
 MACRO_SYSTEM_PROMPT = (
-    "你是 A 股宏观策略研究员。用户会提供某交易日的大盘宏观快照（指数与量能、资金流向、"
-    "情绪结构、海外市场与美债/美联储动态）与该日及之前的公开消息面，以及一只相关个股的简要统计。"
-    "请严格基于给出的数据，从宏观角度研判当日市场环境与风险偏好：结合美元指数、美债收益率变动、"
-    "美股与美联储加息/降息线索判断外部流动性与风险偏好，再落到 A 股与个股。"
+    "你是 A 股宏观策略研究员。用户会提供某交易日的市场温度（0-100 综合刻度、四档定性与"
+    "八维度分项得分）和大盘宏观快照（指数与量能、资金流向、情绪结构、海外市场与美债/美联储动态），"
+    "以及该日及之前的公开消息面，可能附带一只相关个股的简要统计。"
+    "请严格基于给出的数据，从宏观角度研判当日市场环境与风险偏好：结合市场温度读数判断情绪冷热与"
+    "交易性价比，结合美元指数、美债收益率变动、美股与美联储加息/降息线索判断外部流动性与风险偏好，"
+    "再落到 A 股（及关联个股，如有）。"
     "宏观与资金指标不可用项不要臆测；消息面未经核实，只作辅助。输出简洁中文 markdown，"
-    "包含：① 指数/量能与资金流向透露的市场状态；② 情绪结构所处周期位置；"
-    "③ 海外市场、美债与美联储动向及其传导；④ 消息面关键线索；"
-    "⑤ 对该股次日操作的宏观约束与风险提示。"
-    "明确说明数据非实时、消息面未经核实、不构成投资建议。控制在 500 字以内。"
+    "包含：① 市场温度读数、分档含义与最强/最弱分项；② 指数/量能与资金流向透露的市场状态；"
+    "③ 情绪结构所处周期位置；④ 海外市场、美债与美联储动向及其传导；⑤ 消息面关键线索；"
+    "⑥ 对次日操作的宏观约束与风险提示（如有关联个股，补充其宏观约束）。"
+    "明确说明数据非实时、温度是经验刻度非预测、消息面未经核实、不构成投资建议。控制在 550 字以内。"
 )
 
 
 class AIReviewRequest(BaseModel):
-    code: str
+    code: str = ""
     day: date | None = None
     dimensions: list[str] = []
-    focus: str = "stock"  # stock=个股研判；macro=大盘宏观解读
+    focus: str = "stock"  # stock=个股研判；macro=大盘宏观/市场温度解读（code 可为空）
 
 
 def _views(code: str, target: date, dims: list[str]) -> list[dict]:
@@ -177,7 +179,31 @@ def _context_payload(code: str, target: date) -> dict:
         }
     except Exception as exc:
         macro = {"note": f"大盘宏观数据获取失败：{type(exc).__name__}"}
-    stock_n = news_service.stock_news(code, day_iso, limit=6)
+    # 市场温度：0-100 八维度加权刻度，作为宏观研判的核心参考
+    try:
+        temp = market_temperature.snapshot(day_iso)
+        if temp.get("available"):
+            macro["市场温度"] = {
+                "总分": temp.get("score"),
+                "分档": temp.get("grade"),
+                "较前一日": temp.get("change"),
+                "摘要": temp.get("summary"),
+                "分项": [
+                    {"名称": d.get("name"), "权重": d.get("weight"),
+                     "得分": d.get("score"), "读数": d.get("value")}
+                    for d in (temp.get("dimensions") or []) if d.get("available")
+                ],
+                "说明": "0-100 八维度加权经验刻度，按目标日及之前数据计算，非预测",
+            }
+        else:
+            macro["市场温度"] = {"可用": False, "说明": temp.get("note", "暂不可用")}
+    except Exception as exc:
+        macro["市场温度"] = {"可用": False, "说明": f"市场温度计算失败：{type(exc).__name__}"}
+    if code:
+        stock_n = news_service.stock_news(code, day_iso, limit=6)
+    else:
+        stock_n = {"available": False, "source": "未关联个股", "items": [],
+                   "note": "本次为大盘情绪独立解读，未指定个股"}
     market_n = news_service.macro_news(day_iso, limit=6)
     fed_n = news_service.fed_news(day_iso, limit=6)
     return {
@@ -223,28 +249,54 @@ def ai_review(payload: AIReviewRequest):
     if not cfg["base_url"] or not cfg["model"]:
         raise HTTPException(status_code=400, detail="尚未配置大模型，请先在设置中填写 API 地址与模型名")
     code = (payload.code or "").strip()
-    if not code:
+    focus = payload.focus if payload.focus in ("stock", "macro") else "stock"
+    if focus != "macro" and not code:
         raise HTTPException(status_code=400, detail="code 不能为空")
     dims = [d for d in (payload.dimensions or []) if d in ("fund", "tech", "emotion")]
-    focus = payload.focus if payload.focus in ("stock", "macro") else "stock"
 
     from .stock_detail import _latest_data_day  # 延迟导入，避免路由初始化顺序耦合
     target = payload.day or _latest_data_day()
     if target is None:
         raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
-    try:
-        detail = next_limit.detail(code, target, lookback_days=420, bars=30)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"计算个股详情失败：{exc}")
-    if not detail.get("available"):
-        raise HTTPException(status_code=400,
-                            detail=detail.get("note") or "该股在目标日无可用行情")
 
-    data = _payload(detail, dims)
-    data["大盘与消息面"] = _context_payload(code, target)
+    detail = None
+    if focus == "macro":
+        # 大盘情绪独立解读：不强制要求个股；带 code 时附带该股简要统计作关联参考
+        data = {"交易日": target.isoformat(),
+                "大盘与消息面": _context_payload(code, target)}
+        if code:
+            try:
+                d = next_limit.detail(code, target, lookback_days=420, bars=30)
+                if d.get("available"):
+                    q = d.get("quote") or {}
+                    detail = d
+                    data["关联个股"] = {
+                        "代码": d.get("code"), "名称": d.get("name"),
+                        "行业": d.get("industry"),
+                        "当日涨跌幅%": q.get("pct_chg"), "连板数": q.get("boards"),
+                        "次日涨停经验概率%": (d.get("odds") or {}).get("prob_pct"),
+                    }
+            except Exception:
+                detail = None
+        date_text = target.isoformat()
+    else:
+        try:
+            detail = next_limit.detail(code, target, lookback_days=420, bars=30)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"计算个股详情失败：{exc}")
+        if not detail.get("available"):
+            raise HTTPException(status_code=400,
+                                detail=detail.get("note") or "该股在目标日无可用行情")
+        data = _payload(detail, dims)
+        data["大盘与消息面"] = _context_payload(code, target)
+        date_text = detail.get("date")
+
     user_prompt = (
-        "请分析以下个股数据（个股统计为收盘后本地真实日线；大盘指标按目标日取数；"
-        "消息面为目标日及之前的公开资讯）：\n"
+        ("请从宏观角度解读以下大盘数据（市场温度与大盘指标为收盘后真实历史数据；"
+         "消息面为目标日及之前的公开资讯）：\n"
+         if focus == "macro" else
+         "请分析以下个股数据（个股统计为收盘后本地真实日线；大盘指标按目标日取数；"
+         "消息面为目标日及之前的公开资讯）：\n")
         + json.dumps(data, ensure_ascii=False, default=str)
     )
     headers = {"Content-Type": "application/json"}
@@ -276,8 +328,8 @@ def ai_review(payload: AIReviewRequest):
 
     return {
         "available": True,
-        "code": detail.get("code"),
-        "date": detail.get("date"),
+        "code": detail.get("code") if detail else (code or None),
+        "date": date_text,
         "model": cfg["model"],
         "focus": focus,
         "content": content,

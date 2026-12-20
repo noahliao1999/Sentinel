@@ -110,7 +110,15 @@ Map<String, dynamic> macroJson = {
     },
     'note': '',
   },
+  'temperature': {
+    'available': true, 'date': '2026-12-18', 'score': 40.3,
+    'grade': '偏冷', 'grade_key': 'cool',
+    'summary': '温度偏冷：赚钱效应不足。最强项：赚钱效应 73.6 分；最弱项：市场广度 17.3 分。',
+    'change': -9.4, 'weights_covered': 100,
+    'dimensions': [], 'history': [], 'rule': '', 'note': '',
+  },
   'dimensions': {
+    '市场温度': true,
     '指数与量能': true, '资金流向': true, '情绪结构': true,
     '消息与政策': true, '海外与美联储': true,
   },
@@ -469,8 +477,13 @@ void main() {
     await tester.pumpWidget(_app(repository: repo));
     await tester.pumpAndSettle();
 
-    // 五个宏观维度
+    // 五个宏观维度 + 市场温度摘要
     expect(find.text('大盘情绪背景'), findsOneWidget);
+    expect(find.text('市场温度'), findsOneWidget);
+    expect(find.text('40.3'), findsOneWidget);
+    expect(find.textContaining('最强项：赚钱效应 73.6 分'), findsOneWidget);
+    expect(find.text('完整大盘情绪'), findsOneWidget);
+    expect(find.text('查看完整大盘情绪'), findsOneWidget);
     expect(find.text('指数与量能'), findsOneWidget);
     expect(find.text('资金流向'), findsOneWidget);
     expect(find.text('海外与美联储'), findsOneWidget);
