@@ -64,6 +64,99 @@ class MarketRepository {
     });
     return StockDetail.fromJson(_asMap(data));
   }
+
+  /// 次日涨幅分布：可按资金/技术/情绪维度同档重算。
+  Future<ReturnDistribution> returnDistribution(String code, String day,
+      {String dimension = 'all', int lookback = 420}) async {
+    final data = await _api.get('/api/v1/analysis/stock/return-distribution', query: {
+      'code': code,
+      'day': day,
+      'dimension': dimension,
+      'lookback': '$lookback',
+    });
+    return ReturnDistribution.fromJson(_asMap(data));
+  }
+}
+
+/// 次日涨幅分布（下跌/各涨幅档/封板），可按维度同档重算。
+class ReturnDistribution {
+  ReturnDistribution({
+    required this.available,
+    required this.code,
+    required this.date,
+    required this.dimension,
+    required this.dimensionLabel,
+    required this.featureLabel,
+    required this.featureValue,
+    required this.samples,
+    required this.totalSamples,
+    required this.shrunk,
+    required this.buckets,
+    required this.note,
+    this.ciLowPct,
+    this.ciHighPct,
+  });
+
+  final bool available;
+  final String code;
+  final String date;
+  final String dimension;
+  final String dimensionLabel;
+  final String featureLabel;
+  final String featureValue;
+  final int samples;
+  final int totalSamples;
+  final bool shrunk;
+  final List<ReturnBucket> buckets;
+  final String note;
+  final double? ciLowPct;
+  final double? ciHighPct;
+
+  factory ReturnDistribution.fromJson(Map<String, dynamic> json) {
+    final feat = json['feature'] is Map
+        ? Map<String, dynamic>.from(json['feature'] as Map)
+        : <String, dynamic>{};
+    return ReturnDistribution(
+      available: json['available'] == true,
+      code: json['code']?.toString() ?? '',
+      date: json['date']?.toString() ?? '',
+      dimension: json['dimension']?.toString() ?? 'all',
+      dimensionLabel: json['dimension_label']?.toString() ?? '',
+      featureLabel: feat['label']?.toString() ?? '',
+      featureValue: feat['value']?.toString() ?? '',
+      samples: asInt(json['samples']),
+      totalSamples: asInt(json['total_samples']),
+      shrunk: json['shrunk'] == true,
+      buckets: ((json['buckets'] as List?) ?? [])
+          .whereType<Map>()
+          .map((e) => ReturnBucket.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      note: json['note']?.toString() ?? '',
+      ciLowPct: json['ci_low_pct'] == null ? null : asDouble(json['ci_low_pct']),
+      ciHighPct: json['ci_high_pct'] == null ? null : asDouble(json['ci_high_pct']),
+    );
+  }
+}
+
+class ReturnBucket {
+  ReturnBucket({
+    required this.label,
+    required this.probPct,
+    required this.basePct,
+    required this.samples,
+  });
+
+  final String label;
+  final double probPct;
+  final double basePct;
+  final int samples;
+
+  factory ReturnBucket.fromJson(Map<String, dynamic> json) => ReturnBucket(
+        label: json['label']?.toString() ?? '',
+        probPct: asDouble(json['prob_pct']),
+        basePct: asDouble(json['base_pct']),
+        samples: asInt(json['samples']),
+      );
 }
 
 /// 个股详情（对应后端 /analysis/stock/detail）。

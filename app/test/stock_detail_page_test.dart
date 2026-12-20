@@ -14,7 +14,39 @@ class _FakeRepo extends MarketRepository {
       {String? day, int lookback = 420, int bars = 30}) async {
     return StockDetail.fromJson(detailJson);
   }
+
+  @override
+  Future<ReturnDistribution> returnDistribution(String code, String day,
+      {String dimension = 'all', int lookback = 420}) async {
+    return ReturnDistribution.fromJson(distJson(dimension));
+  }
 }
+
+Map<String, dynamic> distJson(String dim) => {
+      'available': true,
+      'code': '002045.SZ',
+      'date': '2026-12-18',
+      'dimension': dim,
+      'dimension_label': {'all': '全样本基准', 'fund': '资金面',
+        'tech': '技术面', 'emotion': '情绪面'}[dim],
+      'feature': {
+        'label': dim == 'emotion' ? '3板+' : (dim == 'all' ? '全部' : '同档'),
+        'value': dim == 'emotion' ? '连板 3 板' : '测试特征',
+      },
+      'samples': dim == 'emotion' ? 2891 : 2588857,
+      'total_samples': 2588857,
+      'shrunk': false,
+      'buckets': [
+        {'label': '下跌', 'prob_pct': 32.8, 'base_pct': 49.7, 'samples': 1},
+        {'label': '0-3%', 'prob_pct': 8.6, 'base_pct': 38.5, 'samples': 1},
+        {'label': '3-5%', 'prob_pct': 5.1, 'base_pct': 6.3, 'samples': 1},
+        {'label': '5-7%', 'prob_pct': 3.9, 'base_pct': 2.5, 'samples': 1},
+        {'label': '7-9%', 'prob_pct': 2.0, 'base_pct': 0.9, 'samples': 1},
+        {'label': '9%+未封', 'prob_pct': 0.9, 'base_pct': 0.7, 'samples': 1},
+        {'label': '封板', 'prob_pct': 46.7, 'base_pct': 1.3, 'samples': 1},
+      ],
+      'note': '测试分布说明',
+    };
 
 final detailJson = {
   'code': '002045.SZ',
@@ -186,6 +218,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('详情页：次日涨幅分布默认全样本，切换情绪面重新分析', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 1800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    // 分布卡存在，默认全样本
+    expect(find.text('次日涨幅分布'), findsOneWidget);
+    expect(find.text('全样本'), findsOneWidget);
+    expect(find.text('资金面'), findsWidgets);
+    expect(find.text('技术面'), findsWidgets);
+    expect(find.text('情绪面'), findsWidgets);
+    expect(find.text('封板'), findsWidgets);
+    expect(find.text('46.7%'), findsWidgets);
+    expect(find.textContaining('全样本基准'), findsWidgets);
+
+    // 切换到情绪面 chip：同档 2891 例，重新拉数据
+    await tester.tap(find.widgetWithText(ChoiceChip, '情绪面'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('同档 2891 例'), findsOneWidget);
+    expect(find.textContaining('3板+'), findsWidgets);
+
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('详情页：三维研判展示综合分与三个维度，可展开分项', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1080, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -195,15 +253,15 @@ void main() {
 
     expect(find.text('三维研判 · 资金 / 技术 / 情绪'), findsOneWidget);
     expect(find.text('66.1'), findsOneWidget); // 综合分
-    expect(find.text('资金面'), findsOneWidget);
-    expect(find.text('技术面'), findsOneWidget);
-    expect(find.text('情绪面'), findsOneWidget);
+    expect(find.text('资金面'), findsWidgets);
+    expect(find.text('技术面'), findsWidgets);
+    expect(find.text('情绪面'), findsWidgets);
 
     // 分项默认收起
     expect(find.text('量比（量能）  1.60'), findsNothing);
 
-    // 点击资金面行展开分项
-    await tester.tap(find.text('资金面'));
+    // 点击三维研判卡里的资金面行展开分项（分布卡里也有资金面 chip，取最后一个）
+    await tester.tap(find.text('资金面').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('量比（量能）'), findsOneWidget);
     expect(find.text('资金面为量价代理指标。'), findsOneWidget);
