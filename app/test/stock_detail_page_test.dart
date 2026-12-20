@@ -47,7 +47,126 @@ class _FakeRepo extends MarketRepository {
   Future<MacroSnapshot> macroSnapshot({String? day, bool news = true}) async {
     return MacroSnapshot.fromJson(macroJson);
   }
+
+  String? lastPlanCode;
+
+  @override
+  Future<LimitUpPlaybookSnapshot> limitUpPlaybook(
+      {String? day, String? code, bool refresh = false}) async {
+    lastPlanCode = code;
+    return LimitUpPlaybookSnapshot.fromJson(playbookDetailJson);
+  }
 }
+
+final playbookDetailJson = {
+  'available': true,
+  'date': '2026-12-18',
+  'next_label': '下一交易日',
+  'source': 'eastmoney',
+  'from_eastmoney': true,
+  'note': '预演计划基于所选交易日收盘后的真实数据，不是预测。',
+  'market': {
+    'temperature': {
+      'available': true,
+      'score': 40.0,
+      'grade': '偏冷',
+      'grade_key': 'cool',
+      'change': -10.7,
+    },
+    'limit_up': 50,
+    'broken_up': 17,
+    'seal_rate': 74.6,
+    'max_board': 3,
+    'prev_premium': {
+      'available': true,
+      'avg_pct': 1.97,
+      'red_rate': 58.0,
+      'promotion_rate': 22.0,
+    },
+    'position': {'cap': '≤2成', 'advice': '偏冷：仓位 ≤1~2 成'},
+  },
+  'plans': [
+    {
+      'code': '002045',
+      'ts_code': '002045.SZ',
+      'name': '国光电器',
+      'industry': '元器件',
+      'close': 13.46,
+      'boards': 3,
+      'stat': '9天5板',
+      'seal_grade': 'strong',
+      'seal_grade_label': '强封',
+      'setup': 'one_word_high',
+      'setup_label': '一字高标',
+      'bias': 'focus',
+      'bias_label': '重点',
+      'score': 6,
+      'summary': '一字高标·重点跟踪：竞价 ≥ +7.0% 且量能达标可等回封确认，< +1.0% 放弃',
+      'auction': {
+        'strong_open_pct': 7.0,
+        'neutral_open_pct': 1.0,
+        'ref_amount_wan': 4582.8,
+        'watch': [
+          {
+            'label': '竞价涨幅',
+            'detail': '高开 ≥ +7.0% 为强；+1.0% ~ +7.0% 为平；< +1.0% 为弱',
+          },
+          {
+            'label': '封板质量',
+            'detail': '一字板：竞价若继续一字则买不到，重点看开板换手后能否回封',
+          },
+        ],
+      },
+      'scenarios': [
+        {
+          'key': 'strong',
+          'label': '强势超预期',
+          'condition': '竞价高开 ≥ +7.0%、竞价额 ≥ 4583 万',
+          'hold': '继续持有：封板不动',
+          'entry': '等开板换手后回封确认，或放量突破分时前高再打板',
+          'position': '≤2成',
+        },
+        {
+          'key': 'neutral',
+          'label': '符合预期',
+          'condition': '竞价在 +1.0% ~ +7.0%，量能一般',
+          'hold': '开盘不破昨收可继续拿',
+          'entry': '观察开盘 30 分钟能否分歧转一致再轻仓',
+          'position': '≤1成',
+        },
+        {
+          'key': 'weak',
+          'label': '低于预期',
+          'condition': '竞价 < +1.0%（一字开板）',
+          'hold': '跌破 12.79 元（-5%）止损，不补仓',
+          'entry': '放弃，不抄底、不接飞刀',
+          'position': '0成',
+        },
+      ],
+      'levels': {
+        'prev_close': 13.46,
+        'limit_up': 14.81,
+        'limit_down': 12.11,
+        'defense': 13.46,
+        'stop_loss': 12.79,
+        'stop_pct': -5.0,
+        'limit_ratio_pct': 10.0,
+      },
+      'odds': {
+        'available': true,
+        'prob_pct': 59.6,
+        'raw_rate_pct': 63.1,
+        'base_rate_pct': 21.9,
+        'sample_count': 160,
+        'level': '连板高度×封板形态×量能',
+        'ci_low_pct': 55.4,
+        'ci_high_pct': 70.2,
+        'sample_warning': false,
+      },
+      'risks': ['一字板次日多高开，买点需等开板换手回封，谨防冲高回落'],
+    },
+  ],
+};
 
 Map<String, dynamic> macroJson = {
   'date': '2026-12-18',
@@ -345,6 +464,17 @@ void main() {
     expect(find.text('09:25:00'), findsWidgets);
     expect(find.text('3499万'), findsOneWidget);
 
+    // 明日预演计划（涨停池个股）：竞价观察 / 三档情景 / 关键价位 / 风控
+    expect(find.text('明日预演计划'), findsOneWidget);
+    expect(find.text('重点 · 一字高标'), findsOneWidget);
+    expect(find.text('竞价观察'), findsOneWidget);
+    expect(find.text('强 ≥ +7.0%'), findsOneWidget);
+    expect(find.text('强势超预期'), findsOneWidget);
+    expect(find.textContaining('空仓：等开板换手后回封确认'), findsOneWidget);
+    expect(find.text('14.81'), findsOneWidget);
+    expect(find.text('12.79（-5%）'), findsWidgets);
+    expect(find.text('风控提示'), findsOneWidget);
+
     // 依据：分层因子
     expect(find.text('概率依据：同特征历史表现'), findsOneWidget);
     expect(find.text('连板高度 · 3板+'), findsOneWidget);
@@ -431,6 +561,8 @@ void main() {
     expect(find.text('量比（量能）  1.60'), findsNothing);
 
     // 点击三维研判卡里的资金面行展开分项（分布卡里也有资金面 chip，取最后一个）
+    await tester.ensureVisible(find.text('资金面').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('资金面').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('量比（量能）'), findsOneWidget);
@@ -448,6 +580,8 @@ void main() {
 
     expect(find.text('AI 研判'), findsOneWidget);
     expect(find.text('生成研判'), findsOneWidget);
+    await tester.ensureVisible(find.text('生成研判'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('生成研判'));
     await tester.pumpAndSettle();
 

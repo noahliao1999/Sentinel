@@ -6,6 +6,7 @@ import '../../core/format.dart';
 import '../../core/ui.dart';
 import '../analysis/market_repository.dart';
 import '../limitup/limit_pool_logic.dart';
+import '../limitup/playbook_widgets.dart';
 import '../macro/macro_page.dart';
 import '../macro/macro_sections.dart';
 import '../settings/settings_page.dart';
@@ -39,6 +40,10 @@ class _StockDetailPageState extends State<StockDetailPage> {
   String? _effectiveDay;
   String? _error;
   bool _loading = true;
+  PlaybookPlan? _plan;
+  String? _playbookNote;
+  String? _planDay;
+  bool _planLoading = false;
 
   @override
   void initState() {
@@ -48,7 +53,13 @@ class _StockDetailPageState extends State<StockDetailPage> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _plan = null;
+      _playbookNote = null;
+      _planDay = null;
+      _planLoading = false;
+    });
     try {
       final d = await _repo!.stockDetail(widget.code, day: widget.day);
       if (!mounted) return;
@@ -58,6 +69,11 @@ class _StockDetailPageState extends State<StockDetailPage> {
         _error = d.available ? null : (d.note.isEmpty ? '暂无该股数据' : d.note);
         _loading = false;
       });
+      // 涨停池个股才生成明日预演计划；不阻塞主详情加载
+      final p = d.poolDetail;
+      if (d.available && p != null && p.available && p.pool == '涨停板') {
+        _loadPlan(d);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -65,6 +81,75 @@ class _StockDetailPageState extends State<StockDetailPage> {
         _loading = false;
       });
     }
+  }
+
+  Future<void> _loadPlan(StockDetail d) async {
+    final day = _effectiveDay ?? widget.day;
+    final code = d.code.isNotEmpty ? d.code : widget.code;
+    setState(() {
+      _planLoading = true;
+      _planDay = day;
+    });
+    try {
+      final pb = await _repo!.limitUpPlaybook(day: day, code: code);
+      if (!mounted) return;
+      setState(() {
+        _plan = pb.planFor(code);
+        _playbookNote = pb.note;
+        _planLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _plan = null;
+        _planLoading = false;
+      });
+    }
+  }
+
+  /// 明日预演计划：竞价观察、三档情景、关键价位与风控（涨停池个股才有）。
+  Widget _playbookCard(StockDetail d) {
+    final plan = _plan;
+    final day = _planDay ?? _effectiveDay ?? d.date;
+    return SectionCard(
+      title: '明日预演计划',
+      subtitle: '$day 收盘后 → 下一交易日 · 竞价观察与三档情景',
+      children: [
+        if (plan == null) ...[
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Center(
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          ),
+          const Center(
+            child: Text(
+              '正在生成预演计划（首次计算需十几秒）…',
+              style: TextStyle(fontSize: 11, color: AppColors.muted),
+            ),
+          ),
+        ] else ...[
+          PlaybookPlanDetail(
+            plan: plan,
+            showName: false,
+            embedded: true,
+            nextLabel: '下一交易日',
+          ),
+          if (_playbookNote != null && _playbookNote!.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              _playbookNote!,
+              style: const TextStyle(
+                  fontSize: 11, color: AppColors.muted, height: 1.4),
+            ),
+          ],
+        ],
+      ],
+    );
   }
 
   @override
@@ -111,6 +196,10 @@ class _StockDetailPageState extends State<StockDetailPage> {
                       _quoteStrip(d!),
                       const SizedBox(height: 16),
                       _poolDetailCard(d),
+                      if (_planLoading || _plan != null) ...[
+                        const SizedBox(height: 16),
+                        _playbookCard(d),
+                      ],
                       const SizedBox(height: 16),
                       _oddsCard(d),
                       const SizedBox(height: 16),

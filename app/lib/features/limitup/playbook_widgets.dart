@@ -225,6 +225,7 @@ class PlaybookPlanDetail extends StatelessWidget {
     this.nextLabel = '下一交易日',
     this.showName = true,
     this.onTapName,
+    this.embedded = false,
   });
 
   final PlaybookPlan plan;
@@ -232,17 +233,13 @@ class PlaybookPlanDetail extends StatelessWidget {
   final bool showName;
   final VoidCallback? onTapName;
 
+  /// 嵌入已有卡片（如个股详情页 SectionCard）时去掉外层边框与内边距。
+  final bool embedded;
+
   @override
   Widget build(BuildContext context) {
     final p = plan;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.line),
-      ),
-      child: Column(
+    final body = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _header(p),
@@ -271,7 +268,16 @@ class PlaybookPlanDetail extends StatelessWidget {
             for (final r in p.risks) _riskRow(r),
           ],
         ],
+    );
+    if (embedded) return body;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.line),
       ),
+      child: body,
     );
   }
 
