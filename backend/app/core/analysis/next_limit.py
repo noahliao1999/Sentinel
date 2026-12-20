@@ -349,4 +349,15 @@ def detail(code: str, day: date, lookback_days: int = 420, bars: int = 30) -> di
         "stats": stats,
         "bars": _history_bars(df, ts, bars),
         "odds": _odds(df, ts, target_iso),
+        "factors": _three_factors(ts, target_iso, lookback_days),
     }
+
+
+def _three_factors(ts: str, target_iso: str, lookback_days: int) -> dict:
+    """资金/技术/情绪三维参考分（延迟导入，避免与分析模块循环引用）。"""
+    try:
+        from .stock_factors import analyze
+        return analyze(ts, date.fromisoformat(target_iso), lookback_days=lookback_days)
+    except Exception:
+        # 三维分析失败不影响详情主体与概率
+        return {"available": False, "note": "三维分析暂不可用"}
