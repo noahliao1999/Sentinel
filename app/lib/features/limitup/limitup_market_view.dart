@@ -9,7 +9,8 @@ import '../analysis/market_widgets.dart';
 import 'limit_pool_logic.dart';
 
 /// 打板真实数据视图：页面从上到下只保留
-/// ① 工具栏（交易日 / 获取按钮 / 数据来源）② 一行市场温度条（封板率、封死率、最高板、梯队）
+/// ① 右上角极简日期按钮（点击选交易日，选中即自动取数）+ 数据来源角标
+/// ② 一行市场温度条（封板率、封死率、最高板、梯队）
 /// ③ 四池页签 + 搜索 + 筛选 ④ 表格（重点内容，首屏可见）
 /// 市场情绪周期降级为底部可折叠的辅助参考。
 class LimitUpMarketView extends StatefulWidget {
@@ -129,46 +130,77 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
     );
   }
 
-  // ---------------- 工具栏：交易日 + 获取按钮 + 数据来源 ----------------
+  // ---------------- 右上角：极简日期按钮 + 数据来源角标 ----------------
 
   Widget _toolbar() {
     final snap = _snapshot;
     return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        SizedBox(
-          width: 196,
-          child: DropdownButtonFormField<String>(
-            // 用 value 兼容 Flutter 3.27 / 3.50（3.50 仍支持，仅标记弃用）
-            value: days.contains(selectedDay) ? selectedDay : null,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '交易日',
-              prefixIcon: Icon(Icons.calendar_month_outlined, size: 16),
-              isDense: true,
-              contentPadding:
-                  EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-            ),
-            items: days
-                .map((d) => DropdownMenuItem(value: d, child: Text(d)))
-                .toList(),
-            onChanged: loading ? null : onDayChanged,
-          ),
-        ),
-        const SizedBox(width: 10),
-        FilledButton.icon(
-          onPressed: loading ? null : () => _fetch(force: true),
-          icon: loading
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.refresh, size: 16),
-          label: Text(loading ? '获取中…' : '获取打板数据'),
-        ),
-        const Spacer(),
         if (snap != null) _sourceBadge(snap),
+        const SizedBox(width: 10),
+        _dateButton(),
       ],
     );
+  }
+
+  /// 右上角一个很小的日期按钮：点击弹出日期选择，选中即自动取数。
+  Widget _dateButton() {
+    final day = selectedDay ?? '选择日期';
+    return Tooltip(
+      message: '点击选择交易日，选中后自动获取当日打板数据',
+      child: InkWell(
+        onTap: loading ? null : _pickDate,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: AppColors.line),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.calendar_month_outlined,
+                  size: 13, color: AppColors.muted),
+              const SizedBox(width: 5),
+              Text(day,
+                  style: AppTheme.number.copyWith(
+                      fontSize: 11,
+                      color: AppColors.inkSoft,
+                      fontWeight: FontWeight.w600)),
+              if (loading) ...[
+                const SizedBox(width: 6),
+                const SizedBox(
+                  width: 11,
+                  height: 11,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 弹出日期选择。只在本地已有交易日内可选，选中即触发自动取数。
+  Future<void> _pickDate() async {
+    if (days.isEmpty) return;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime.tryParse(selectedDay ?? '') ?? DateTime.now(),
+      firstDate: DateTime.tryParse(days.first) ?? DateTime(2020),
+      lastDate: DateTime.tryParse(days.last) ?? DateTime.now(),
+      selectableDayPredicate: (d) => days.contains(
+          '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}'),
+      helpText: '选择交易日',
+    );
+    if (picked == null || !mounted) return;
+    final iso =
+        '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+    await onDayChanged(iso);
   }
 
   Widget _sourceBadge(LimitPoolsSnapshot snap) {
@@ -196,7 +228,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
   Widget buildData() {
     final snap = _snapshot;
     if (snap == null) {
-      return const EmptyHint(text: '请选择交易日并点击「获取打板数据」');
+      return const EmptyHint(text: '点击右上角日期选择交易日，自动获取当日数据');
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

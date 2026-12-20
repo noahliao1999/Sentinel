@@ -109,8 +109,11 @@ void main() {
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
 
-    // 顶部工具栏 + 数据来源角标
-    expect(find.text('获取打板数据'), findsOneWidget);
+    // 右上角极简日期按钮（显示当前交易日）+ 数据来源角标；不再有大的获取按钮/下拉框
+    expect(find.text('2026-12-18'), findsOneWidget);
+    expect(find.text('选择日期'), findsNothing);
+    expect(find.text('获取打板数据'), findsNothing);
+    expect(find.text('交易日'), findsNothing);
     expect(find.text('东财榜单'), findsOneWidget);
     // 隐藏的口径横幅不再占据页面顶部（只在 tooltip 中）
     expect(find.text('东方财富盘后榜单'), findsNothing);
