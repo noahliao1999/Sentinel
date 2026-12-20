@@ -4,9 +4,12 @@ import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
+import '../analysis/market_repository.dart' as market;
+import 'limit_pool_logic.dart';
 import 'limitup_market_view.dart';
 import 'limitup_models.dart';
 import 'limitup_store.dart';
+import 'stock_detail_page.dart';
 
 class LimitUpPage extends StatefulWidget {
   const LimitUpPage({super.key, required this.store});
@@ -53,6 +56,17 @@ class _LimitUpPageState extends State<LimitUpPage> {
       await _store.update(item.id, saved);
     }
     if (mounted) setState(() {});
+  }
+
+  void _openStockDetail(market.LimitPoolItem item, String day) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => StockDetailPage(
+        code: item.tsCode.isNotEmpty ? item.tsCode : item.code,
+        day: day,
+        baseUrl: _baseUrl,
+        name: item.displayName,
+      ),
+    ));
   }
 
   Color _statusColor(String status) {
@@ -102,7 +116,7 @@ class _LimitUpPageState extends State<LimitUpPage> {
           ),
           const SizedBox(height: 4),
           if (_tab == 0)
-            LimitUpMarketView(baseUrl: _baseUrl)
+            LimitUpMarketView(baseUrl: _baseUrl, onStockTap: _openStockDetail)
           else
             _buildLocalView(items),
         ],

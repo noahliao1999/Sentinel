@@ -17,12 +17,16 @@ class LimitUpMarketView extends StatefulWidget {
     super.key,
     required this.baseUrl,
     this.repository,
+    this.onStockTap,
   });
 
   final String baseUrl;
 
   /// 测试时可注入假的仓库，避免真实网络请求。
   final MarketRepository? repository;
+
+  /// 点击个股跳转详情（由外层页面用 Navigator 打开）。
+  final void Function(LimitPoolItem item, String day)? onStockTap;
 
   @override
   State<LimitUpMarketView> createState() => _LimitUpMarketViewState();
@@ -519,16 +523,32 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.muted);
 
   DataCell _nameCell(LimitPoolItem x) {
-    return DataCell(Column(
+    final name = Text(x.displayName,
+        style: const TextStyle(
+            color: AppColors.ink, fontWeight: FontWeight.w600));
+    final code = Text(x.tsCode.isEmpty ? x.code : x.tsCode,
+        style: const TextStyle(fontSize: 11, color: AppColors.muted));
+    final child = Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(x.displayName,
-            style: const TextStyle(
-                color: AppColors.ink, fontWeight: FontWeight.w600)),
-        Text(x.tsCode.isEmpty ? x.code : x.tsCode,
-            style: const TextStyle(fontSize: 11, color: AppColors.muted)),
-      ],
+      children: [name, code],
+    );
+    final onTap = widget.onStockTap;
+    if (onTap == null) return DataCell(child);
+    return DataCell(InkWell(
+      onTap: () => onTap(x, selectedDay ?? _snapshot?.date ?? ''),
+      borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            child,
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right, size: 14, color: AppColors.muted),
+          ],
+        ),
+      ),
     ));
   }
 

@@ -52,6 +52,221 @@ class MarketRepository {
     });
     return LimitPoolsSnapshot.fromJson(_asMap(data));
   }
+
+  /// 个股详情：近期真实日线 + 统计 + 次日涨停经验概率。
+  Future<StockDetail> stockDetail(String code,
+      {String? day, int lookback = 420, int bars = 30}) async {
+    final data = await _api.get('/api/v1/analysis/stock/detail', query: {
+      'code': code,
+      if (day != null) 'day': day,
+      'lookback': '$lookback',
+      'bars': '$bars',
+    });
+    return StockDetail.fromJson(_asMap(data));
+  }
+}
+
+/// 个股详情（对应后端 /analysis/stock/detail）。
+/// 全部来自本地真实日线，概率为历史经验频率、非预测。
+class StockDetail {
+  StockDetail({
+    required this.code,
+    required this.date,
+    required this.available,
+    required this.note,
+    this.name = '',
+    this.industry = '',
+    this.quote,
+    this.bars = const [],
+    this.odds,
+    required this.stats,
+  });
+
+  final String code;
+  final String date;
+  final bool available;
+  final String note;
+  final String name;
+  final String industry;
+  final StockQuote? quote;
+  final List<StockBar> bars;
+  final NextLimitOdds? odds;
+  final Map<String, dynamic> stats;
+
+  factory StockDetail.fromJson(Map<String, dynamic> json) => StockDetail(
+        code: json['code']?.toString() ?? '',
+        date: dateLabel(json['date']),
+        available: json['available'] == true,
+        note: json['note']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        industry: json['industry']?.toString() ?? '',
+        quote: json['quote'] == null
+            ? null
+            : StockQuote.fromJson(Map<String, dynamic>.from(json['quote'] as Map)),
+        bars: ((json['bars'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => StockBar.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        odds: json['odds'] == null
+            ? null
+            : NextLimitOdds.fromJson(Map<String, dynamic>.from(json['odds'] as Map)),
+        stats: json['stats'] is Map
+            ? Map<String, dynamic>.from(json['stats'] as Map)
+            : <String, dynamic>{},
+      );
+}
+
+class StockQuote {
+  StockQuote({
+    this.close,
+    this.pctChg,
+    this.amountWan,
+    this.volRatio,
+    this.boards = 0,
+    this.oneWord = false,
+    this.tWord = false,
+    this.sealedUp = false,
+  });
+
+  final double? close;
+  final double? pctChg;
+  final double? amountWan;
+  final double? volRatio;
+  final int boards;
+  final bool oneWord;
+  final bool tWord;
+  final bool sealedUp;
+
+  factory StockQuote.fromJson(Map<String, dynamic> json) => StockQuote(
+        close: json['close'] == null ? null : asDouble(json['close']),
+        pctChg: json['pct_chg'] == null ? null : asDouble(json['pct_chg']),
+        amountWan: json['amount_wan'] == null ? null : asDouble(json['amount_wan']),
+        volRatio: json['vol_ratio'] == null ? null : asDouble(json['vol_ratio']),
+        boards: asInt(json['boards']),
+        oneWord: json['one_word'] == true,
+        tWord: json['t_word'] == true,
+        sealedUp: json['sealed_up'] == true,
+      );
+}
+
+class StockBar {
+  StockBar({
+    required this.day,
+    this.open,
+    this.high,
+    this.low,
+    this.close,
+    this.pctChg,
+    this.amountWan,
+    this.volRatio,
+    this.boards = 0,
+    this.state = '',
+    this.oneWord = false,
+    this.tWord = false,
+  });
+
+  final String day;
+  final double? open;
+  final double? high;
+  final double? low;
+  final double? close;
+  final double? pctChg;
+  final double? amountWan;
+  final double? volRatio;
+  final int boards;
+  final String state;
+  final bool oneWord;
+  final bool tWord;
+
+  factory StockBar.fromJson(Map<String, dynamic> json) => StockBar(
+        day: dateLabel(json['day']),
+        open: json['open'] == null ? null : asDouble(json['open']),
+        high: json['high'] == null ? null : asDouble(json['high']),
+        low: json['low'] == null ? null : asDouble(json['low']),
+        close: json['close'] == null ? null : asDouble(json['close']),
+        pctChg: json['pct_chg'] == null ? null : asDouble(json['pct_chg']),
+        amountWan: json['amount_wan'] == null ? null : asDouble(json['amount_wan']),
+        volRatio: json['vol_ratio'] == null ? null : asDouble(json['vol_ratio']),
+        boards: asInt(json['boards']),
+        state: json['state']?.toString() ?? '',
+        oneWord: json['one_word'] == true,
+        tWord: json['t_word'] == true,
+      );
+}
+
+/// 次日涨停经验概率（分层统计 + 贝叶斯平滑 + Wilson 区间）。
+class NextLimitOdds {
+  NextLimitOdds({
+    required this.available,
+    this.probPct,
+    this.rawRatePct,
+    this.baseRatePct,
+    this.sampleCount = 0,
+    this.totalSamples = 0,
+    this.level = '',
+    this.ciLowPct,
+    this.ciHighPct,
+    this.sampleWarning = false,
+    this.factors = const [],
+    this.features = const {},
+    this.note = '',
+  });
+
+  final bool available;
+  final double? probPct;
+  final double? rawRatePct;
+  final double? baseRatePct;
+  final int sampleCount;
+  final int totalSamples;
+  final String level;
+  final double? ciLowPct;
+  final double? ciHighPct;
+  final bool sampleWarning;
+  final List<OddsFactor> factors;
+  final Map<String, dynamic> features;
+  final String note;
+
+  factory NextLimitOdds.fromJson(Map<String, dynamic> json) => NextLimitOdds(
+        available: json['available'] == true,
+        probPct: json['prob_pct'] == null ? null : asDouble(json['prob_pct']),
+        rawRatePct: json['raw_rate_pct'] == null ? null : asDouble(json['raw_rate_pct']),
+        baseRatePct: json['base_rate_pct'] == null ? null : asDouble(json['base_rate_pct']),
+        sampleCount: asInt(json['sample_count']),
+        totalSamples: asInt(json['total_samples']),
+        level: json['level']?.toString() ?? '',
+        ciLowPct: json['ci_low_pct'] == null ? null : asDouble(json['ci_low_pct']),
+        ciHighPct: json['ci_high_pct'] == null ? null : asDouble(json['ci_high_pct']),
+        sampleWarning: json['sample_warning'] == true,
+        factors: ((json['factors'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => OddsFactor.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        features: json['features'] is Map
+            ? Map<String, dynamic>.from(json['features'] as Map)
+            : <String, dynamic>{},
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+class OddsFactor {
+  OddsFactor({
+    required this.name,
+    required this.value,
+    required this.samples,
+    required this.ratePct,
+  });
+
+  final String name;
+  final String value;
+  final int samples;
+  final double ratePct;
+
+  factory OddsFactor.fromJson(Map<String, dynamic> json) => OddsFactor(
+        name: json['name']?.toString() ?? '',
+        value: json['value']?.toString() ?? '',
+        samples: asInt(json['samples']),
+        ratePct: asDouble(json['rate_pct']),
+      );
 }
 
 /// 单日情绪快照（用于最近 N 天表）。

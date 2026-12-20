@@ -85,7 +85,7 @@ final snapshotJson = {
   ],
 };
 
-Widget _app() => MaterialApp(
+Widget _app({void Function(dynamic, String)? onStockTap}) => MaterialApp(
       theme: AppTheme.dark,
       home: Scaffold(
         body: SingleChildScrollView(
@@ -93,6 +93,9 @@ Widget _app() => MaterialApp(
           child: LimitUpMarketView(
             baseUrl: 'http://127.0.0.1:1',
             repository: _FakeMarketRepo(),
+            onStockTap: onStockTap == null
+                ? null
+                : (item, day) => onStockTap(item, day),
           ),
         ),
       ),
@@ -142,6 +145,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('首开股份'), findsOneWidget);
     expect(find.text('昨日连板'), findsOneWidget);
+  });
+
+  testWidgets('点击连板个股触发详情回调，并带上交易日', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    LimitPoolItem? tapped;
+    String? tappedDay;
+    await tester.pumpWidget(_app(onStockTap: (item, day) {
+      tapped = item as LimitPoolItem;
+      tappedDay = day;
+    }));
+    await tester.pumpAndSettle();
+
+    // 3 连板的国光电器：点击名称进入详情
+    await tester.tap(find.text('国光电器'));
+    await tester.pumpAndSettle();
+
+    expect(tapped, isNotNull);
+    expect(tapped!.code, '002045');
+    expect(tappedDay, '2026-12-18');
   });
 
   testWidgets('窄窗口下不溢出', (tester) async {

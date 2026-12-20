@@ -1,0 +1,133 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:app/core/api_client.dart';
+import 'package:app/core/app_theme.dart';
+import 'package:app/features/analysis/market_repository.dart';
+import 'package:app/features/limitup/stock_detail_page.dart';
+
+class _FakeRepo extends MarketRepository {
+  _FakeRepo() : super(ApiClient(baseUrl: 'http://127.0.0.1:1'));
+
+  @override
+  Future<StockDetail> stockDetail(String code,
+      {String? day, int lookback = 420, int bars = 30}) async {
+    return StockDetail.fromJson(detailJson);
+  }
+}
+
+final detailJson = {
+  'code': '002045.SZ',
+  'name': '国光电器',
+  'industry': '电子元件',
+  'date': '2026-12-18',
+  'available': true,
+  'source': 'local_daily',
+  'note': '基于本地真实日线',
+  'quote': {
+    'close': 13.46,
+    'pct_chg': 9.97,
+    'amount_wan': 916.6,
+    'vol_ratio': 1.6,
+    'boards': 3,
+    'one_word': true,
+    't_word': false,
+    'sealed_up': true,
+  },
+  'stats': {
+    'pct_5d': 40.94,
+    'pct_10d': 54.71,
+    'pct_20d': 67.62,
+    'limitup_20d': 6,
+    'broken_20d': 0,
+    'max_boards_20d': 3,
+    'avg_vol_ratio_20d': 1.09,
+    'vs_ma20_pct': 40.51,
+  },
+  'bars': [
+    {
+      'day': '2026-12-18',
+      'open': 13.46,
+      'high': 13.46,
+      'low': 13.46,
+      'close': 13.46,
+      'pct_chg': 9.97,
+      'amount_wan': 916.6,
+      'vol_ratio': 1.6,
+      'boards': 3,
+      'state': '涨停封板',
+      'one_word': true,
+      't_word': false,
+    },
+  ],
+  'odds': {
+    'available': true,
+    'prob_pct': 59.6,
+    'raw_rate_pct': 63.1,
+    'base_rate_pct': 21.9,
+    'sample_count': 160,
+    'total_samples': 34675,
+    'level': '连板高度×封板形态×量能',
+    'ci_low_pct': 55.4,
+    'ci_high_pct': 70.2,
+    'sample_warning': false,
+    'features': {
+      'boards': 3,
+      'board_bucket': '3板+',
+      'shape': '一字',
+      'vol_ratio': 1.6,
+      'vol_bucket': '温和',
+    },
+    'factors': [
+      {'name': '连板高度', 'value': '3板+', 'samples': 2891, 'rate_pct': 46.7},
+      {'name': '封板形态', 'value': '一字', 'samples': 2524, 'rate_pct': 61.1},
+      {'name': '量能', 'value': '温和', 'samples': 15657, 'rate_pct': 19.0},
+    ],
+    'note': '基于目标日之前 34675 个真实封板样本，历史经验频率非预测。',
+  },
+};
+
+Widget _app() => MaterialApp(
+      theme: AppTheme.dark,
+      home: StockDetailPage(
+        code: '002045.SZ',
+        day: '2026-12-18',
+        baseUrl: 'http://127.0.0.1:1',
+        name: '国光电器',
+        repository: _FakeRepo(),
+      ),
+    );
+
+void main() {
+  testWidgets('详情页：概率为重点，展示依据与日线', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    // 标题 + 行情条
+    expect(find.text('国光电器'), findsWidgets);
+    expect(find.text('3 板'), findsWidgets);
+
+    // 概率是重点：大字 + 基准 + 样本 + 区间
+    expect(find.text('下一交易日涨停概率'), findsOneWidget);
+    expect(find.text('59.6'), findsOneWidget);
+    expect(find.textContaining('全市场基准'), findsOneWidget);
+    expect(find.text('160 例'), findsOneWidget);
+    expect(find.text('55%–70%'), findsOneWidget);
+
+    // 依据：分层因子
+    expect(find.text('概率依据：同特征历史表现'), findsOneWidget);
+    expect(find.text('连板高度 · 3板+'), findsOneWidget);
+    expect(find.text('封板形态 · 一字'), findsOneWidget);
+    expect(find.text('量能 · 温和'), findsOneWidget);
+
+    // 近期强度 + 日线
+    expect(find.text('近期强度'), findsOneWidget);
+    expect(find.text('近期日线'), findsOneWidget);
+    expect(find.text('涨停封板'), findsWidgets);
+
+    expect(tester.takeException(), isNull);
+  });
+}
