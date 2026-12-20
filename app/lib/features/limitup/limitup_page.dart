@@ -31,11 +31,23 @@ class _LimitUpPageState extends State<LimitUpPage> {
         name: item.displayName);
   }
 
+  void _openTrackDetail(market.LimitUpTrackItem item, String day) {
+    openStockDetail(context,
+        code: item.tsCode.isNotEmpty ? item.tsCode : item.code,
+        day: day,
+        baseUrl: _baseUrl,
+        name: item.displayName);
+  }
+
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
-      child: LimitUpMarketView(baseUrl: _baseUrl, onStockTap: _openStockDetail),
+      child: LimitUpMarketView(
+        baseUrl: _baseUrl,
+        onStockTap: _openStockDetail,
+        onTrackTap: _openTrackDetail,
+      ),
     );
   }
 }

@@ -11,7 +11,9 @@ from fastapi import APIRouter, HTTPException
 
 from data.service import DataService
 
-from ...core.analysis import limit_pools, market, market_macro, market_temperature, sentiment
+from ...core.analysis import (
+    limit_pools, limitup_track, market, market_macro, market_temperature, sentiment,
+)
 from ...services import news_service
 from ...services.token_store import load_token
 
@@ -274,3 +276,28 @@ def market_limitpools(day: date | None = None, refresh: bool = False):
         return limit_pools.pools(target, refresh=refresh)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"读取打板池失败：{exc}")
+
+@lru_cache(maxsize=8)
+def _limitup_track_cached(day_iso: str, history: int) -> dict:
+    return limitup_track.track(date.fromisoformat(day_iso), history=history)
+
+
+@router.get("/market/limitup-track")
+def market_limitup_track(day: date | None = None, history: int = 10, refresh: bool = False):
+    """昨日涨停今日追踪：上一交易日涨停板在目标交易日的整体表现与个股明细。
+
+    昨日名单取打板四池涨停板（东财优先，取不到用本地日线近似）；今日表现按目标日
+    本地收盘后日线计算（晋级/炸板/跌停/红绿盘/停牌）；附最近 history 个交易日序列。
+    """
+    target = day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
+    hist = max(3, min(int(history), 30))
+    try:
+        if refresh:
+            return limitup_track.track(target, history=hist, refresh=True)
+        return _limitup_track_cached(target.isoformat(), hist)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"计算昨日涨停追踪失败：{exc}")

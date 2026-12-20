@@ -19,6 +19,7 @@ class LimitUpMarketView extends StatefulWidget {
     required this.baseUrl,
     this.repository,
     this.onStockTap,
+    this.onTrackTap,
   });
 
   final String baseUrl;
@@ -29,6 +30,9 @@ class LimitUpMarketView extends StatefulWidget {
   /// 点击个股跳转详情（由外层页面用 Navigator 打开）。
   final void Function(LimitPoolItem item, String day)? onStockTap;
 
+  /// 昨日涨停追踪表中点击个股跳转详情（日期为目标交易日）。
+  final void Function(LimitUpTrackItem item, String day)? onTrackTap;
+
   @override
   State<LimitUpMarketView> createState() => _LimitUpMarketViewState();
 }
@@ -37,7 +41,15 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
   ApiClient? _api;
   late final MarketRepository _marketRepo;
   LimitPoolsSnapshot? _snapshot;
+  String? _poolDay;
   SentimentSnapshot? _sentiment;
+
+  // 0=当日四池；1=昨日涨停今日追踪（按需加载，切日期自动重取）
+  int _mode = 0;
+  LimitUpTrackSnapshot? _track;
+  String? _trackDay;
+  String _trackFilter = 'all';
+  String _trackSort = 'boards';
 
   int _pool = 0;
   String _filterId = 'all';
@@ -78,6 +90,10 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       setResult(note: null, error: null);
       return;
     }
+    if (_mode == 1) {
+      await _fetchTrack(force: force);
+      return;
+    }
     if (mounted) setState(() => loading = true);
     try {
       final snap = await repo.limitPools(day: selectedDay, refresh: force);
@@ -90,6 +106,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       if (!mounted) return;
       setState(() {
         _snapshot = snap;
+        _poolDay = selectedDay;
         _sentiment = mood;
         // 口径说明放进「数据来源」角标 tooltip，不在页面顶部占一条横幅
         note = null;
@@ -101,6 +118,51 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       });
     } catch (e) {
       setResult(error: e.toString(), note: null);
+    }
+  }
+
+  Future<void> _fetchTrack({bool force = false}) async {
+    if (selectedDay == null) {
+      setResult(note: null, error: null);
+      return;
+    }
+    if (!force && _track != null && _trackDay == selectedDay) return;
+    if (mounted) {
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
+    try {
+      final t = await repo.limitUpTrack(day: selectedDay, history: 10);
+      if (!mounted) return;
+      setState(() {
+        _track = t;
+        _trackDay = selectedDay;
+        _trackFilter = 'all';
+        _keyword = '';
+        _searchCtrl.clear();
+        loading = false;
+        error = null;
+      });
+    } catch (e) {
+      setResult(error: e.toString());
+    }
+  }
+
+  void _selectMode(int m) {
+    if (_mode == m) return;
+    setState(() {
+      _mode = m;
+      error = null;
+      _keyword = '';
+      _searchCtrl.clear();
+      _trackFilter = 'all';
+    });
+    if (m == 1) {
+      _fetchTrack();
+    } else if (_snapshot == null || _poolDay != selectedDay) {
+      _fetch();
     }
   }
 
@@ -134,13 +196,93 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   Widget _toolbar() {
     final snap = _snapshot;
+    final tr = _track;
     return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        if (snap != null) _sourceBadge(snap),
+        _modeSwitch(),
+        const Spacer(),
+        if (_mode == 0 && snap != null && _poolDay == selectedDay)
+          _sourceBadge(snap),
+        if (_mode == 1 && tr != null && _trackDay == selectedDay)
+          _trackSourceBadge(tr),
         const SizedBox(width: 10),
         _dateButton(),
       ],
+    );
+  }
+
+  /// 两个视图切换：当日打板四池 / 昨日涨停今日追踪。
+  Widget _modeSwitch() {
+    Widget item(int m, String label, IconData icon) {
+      final selected = _mode == m;
+      return Tooltip(
+        message: m == 0 ? '所选交易日的涨停/炸板/跌停/跌停炸板四池' : '回看上一交易日涨停板在所选交易日的表现',
+        child: InkWell(
+          onTap: loading ? null : () => _selectMode(m),
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: selected ? AppColors.brandSoft : null,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon,
+                    size: 14,
+                    color: selected ? AppColors.primary : AppColors.muted),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? AppColors.primary : AppColors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          item(0, '当日四池', Icons.grid_view_rounded),
+          const SizedBox(width: 2),
+          item(1, '昨日追踪', Icons.track_changes_rounded),
+        ],
+      ),
+    );
+  }
+
+  Widget _trackSourceBadge(LimitUpTrackSnapshot t) {
+    final east = t.fromEastmoney;
+    final color = east ? AppColors.info : AppColors.warn;
+    final label = east ? '东财昨日榜单' : '本地日线近似';
+    final tip = '${t.prevDate} 涨停名单来源：'
+        '${east ? '东方财富盘后榜单' : '本地日线近似（该日东财榜单不可回溯）'}；'
+        '今日表现按 ${t.date} 本地收盘日线计算。\n${t.note}';
+    return Tooltip(
+      message: tip,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          StatusChip(label: label, color: color),
+          const SizedBox(width: 5),
+          const Icon(Icons.info_outline, size: 14, color: AppColors.muted),
+        ],
+      ),
     );
   }
 
@@ -226,6 +368,7 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
 
   @override
   Widget buildData() {
+    if (_mode == 1) return _buildTrack();
     final snap = _snapshot;
     if (snap == null) {
       return const EmptyHint(text: '点击右上角日期选择交易日，自动获取当日数据');
@@ -795,6 +938,491 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
           _textCell(x.industry),
         ], x));
       }).toList(),
+    );
+  }
+
+  // ---------------- 昨日涨停今日追踪 ----------------
+
+  Widget _buildTrack() {
+    final t = _track;
+    if (t == null) {
+      return const EmptyHint(text: '昨日涨停追踪暂无数据，点击右上角日期重新获取');
+    }
+    if (!t.available) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: AppColors.line),
+        ),
+        child: Text(t.note.isEmpty ? '暂无上一交易日数据' : t.note,
+            style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _trackPulse(t),
+        const SizedBox(height: 10),
+        _trackSection(t),
+        if (t.history.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _trackHistory(t),
+        ],
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
+  Widget _trackPulse(LimitUpTrackSnapshot t) {
+    final s = t.summary;
+    final avgColor = (s.avgPct ?? 0) >= 0 ? AppColors.up : AppColors.down;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.track_changes_rounded,
+                  size: 15, color: AppColors.primary),
+              const SizedBox(width: 6),
+              Text(
+                '昨日（${t.prevDate}）涨停 · 今日（${t.date}）表现',
+                style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.inkSoft),
+              ),
+              const SizedBox(width: 8),
+              Text('${s.total} 只',
+                  style: AppTheme.number.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.ink)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 26,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _metric(
+                '平均涨幅',
+                s.avgPct == null ? '—' : signedPct(s.avgPct!),
+                sub: s.medianPct == null
+                    ? '中位数 —'
+                    : '中位 ${signedPct(s.medianPct!)}',
+                color: avgColor,
+              ),
+              _metric(
+                '今日收红率',
+                '${s.redRate.toStringAsFixed(1)}%',
+                sub: '涨 ${s.redCount} · 跌 ${s.downCount} · 平 ${s.flatCount}',
+                color: s.redRate >= 50 ? AppColors.up : AppColors.down,
+              ),
+              _metric(
+                '晋级率',
+                '${s.promotionRate.toStringAsFixed(1)}%',
+                sub: '晋级 ${s.promotedCount} 只',
+                color: AppColors.up,
+              ),
+              _metric(
+                '炸板率',
+                '${s.brokenRate.toStringAsFixed(1)}%',
+                sub: '炸板 ${s.brokenCount} 只',
+                color: AppColors.warn,
+              ),
+              _metric(
+                '跌停 / 大跌',
+                '${s.limitDownCount} / ${s.bigDropCount}',
+                sub: '跌幅≥5% 占比 ${s.bigDropRate.toStringAsFixed(1)}%',
+                color: s.limitDownCount > 0 ? AppColors.down : AppColors.inkSoft,
+              ),
+              _metric(
+                '平均开盘',
+                s.avgOpenPct == null ? '—' : signedPct(s.avgOpenPct!),
+                sub: s.suspended > 0 ? '停牌 ${s.suspended} 只' : '全部有今日行情',
+                color: (s.avgOpenPct ?? 0) >= 0 ? AppColors.up : AppColors.down,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _trackMatch(LimitUpTrackItem x) {
+    switch (_trackFilter) {
+      case 'promoted':
+        return x.promoted;
+      case 'broken':
+        return x.broken;
+      case 'up':
+        return x.status == 'up';
+      case 'down':
+        return x.status == 'down';
+      case 'limit_down':
+        return x.limitDown;
+      case 'suspended':
+        return x.status == 'suspended';
+      default:
+        return true;
+    }
+  }
+
+  List<LimitUpTrackItem> _trackVisible(LimitUpTrackSnapshot t) {
+    final kw = _keyword.trim().toLowerCase();
+    final list = t.items.where((x) {
+      if (!_trackMatch(x)) return false;
+      if (kw.isEmpty) return true;
+      return x.displayName.toLowerCase().contains(kw) ||
+          x.code.toLowerCase().contains(kw) ||
+          x.tsCode.toLowerCase().contains(kw) ||
+          x.industry.toLowerCase().contains(kw);
+    }).toList();
+    double pctOf(LimitUpTrackItem x) => x.todayPct ?? -999.0;
+    if (_trackSort == 'pct') {
+      list.sort((a, b) => pctOf(b).compareTo(pctOf(a)));
+    } else {
+      list.sort((a, b) {
+        final c = b.yesterdayBoards.compareTo(a.yesterdayBoards);
+        return c != 0 ? c : pctOf(b).compareTo(pctOf(a));
+      });
+    }
+    return list;
+  }
+
+  Widget _trackSection(LimitUpTrackSnapshot t) {
+    final all = t.items;
+    final items = _trackVisible(t);
+    int count(bool Function(LimitUpTrackItem) f) => all.where(f).length;
+    final chips = <MapEntry<String, String>>[
+      MapEntry('all', '全部 ${all.length}'),
+      MapEntry('promoted', '晋级 ${count((x) => x.promoted)}'),
+      MapEntry('broken', '炸板 ${count((x) => x.broken)}'),
+      MapEntry('up', '红盘 ${count((x) => x.status == 'up')}'),
+      MapEntry('down', '绿盘 ${count((x) => x.status == 'down')}'),
+      MapEntry('limit_down', '跌停 ${count((x) => x.limitDown)}'),
+      MapEntry('suspended', '停牌 ${count((x) => x.status == 'suspended')}'),
+    ];
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: chips.map((c) {
+                    final selected = _trackFilter == c.key;
+                    return ChoiceChip(
+                      label: Text(
+                        c.value,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected ? AppColors.ink : AppColors.inkSoft,
+                        ),
+                      ),
+                      selected: selected,
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onSelected: (_) => setState(() => _trackFilter = c.key),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton.icon(
+                onPressed: () => setState(() =>
+                    _trackSort = _trackSort == 'boards' ? 'pct' : 'boards'),
+                icon: const Icon(Icons.swap_vert, size: 15),
+                label: Text(
+                  _trackSort == 'boards' ? '连板优先' : '涨幅优先',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.inkSoft,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 170,
+                child: TextField(
+                  controller: _searchCtrl,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: const InputDecoration(
+                    hintText: '搜索名称 / 代码 / 行业',
+                    hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                    prefixIcon: Icon(Icons.search, size: 15),
+                    prefixIconConstraints:
+                        BoxConstraints(minWidth: 30, minHeight: 30),
+                    isDense: true,
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                  ),
+                  onChanged: (v) => setState(() => _keyword = v),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (items.isEmpty)
+            const EmptyHint(text: '当前筛选下没有股票')
+          else
+            _trackTable(t, items),
+          const SizedBox(height: 6),
+          Text(
+            t.note,
+            style: const TextStyle(fontSize: 11, color: AppColors.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  DataCell _trackNameCell(LimitUpTrackItem x) {
+    final name = Text(x.displayName,
+        style: const TextStyle(
+            color: AppColors.ink, fontWeight: FontWeight.w600));
+    final code = Text(x.tsCode.isEmpty ? x.code : x.tsCode,
+        style: const TextStyle(fontSize: 11, color: AppColors.muted));
+    final child = Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [name, code],
+    );
+    if (widget.onTrackTap == null) return DataCell(child);
+    return DataCell(Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        child,
+        const SizedBox(width: 4),
+        const Icon(Icons.chevron_right, size: 14, color: AppColors.muted),
+      ],
+    ));
+  }
+
+  Widget _trackStatusChip(LimitUpTrackItem x) {
+    switch (x.status) {
+      case 'promoted':
+        return StatusChip(label: x.statusLabel, color: AppColors.up);
+      case 'broken':
+        return StatusChip(label: x.statusLabel, color: AppColors.warn);
+      case 'limit_down':
+        return StatusChip(label: x.statusLabel, color: AppColors.down);
+      case 'up':
+        return const StatusChip(label: '红盘', color: AppColors.up);
+      case 'down':
+        return const StatusChip(label: '绿盘', color: AppColors.down);
+      case 'flat':
+        return const StatusChip(label: '平盘', color: AppColors.muted);
+      case 'suspended':
+        return StatusChip(label: x.statusLabel, color: AppColors.muted);
+      default:
+        return Text(x.statusLabel.isEmpty ? '—' : x.statusLabel,
+            style: const TextStyle(fontSize: 12, color: AppColors.muted));
+    }
+  }
+
+  DataCell _trackPriceCell(LimitUpTrackItem x) {
+    return DataCell(Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(x.todayClose == null ? '—' : x.todayClose!.toStringAsFixed(2),
+            style: AppTheme.number.copyWith(fontSize: 12)),
+        if (x.todayPct != null)
+          Text(signedPct(x.todayPct!),
+              style: AppTheme.number.copyWith(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: x.todayPct! >= 0 ? AppColors.up : AppColors.down)),
+      ],
+    ));
+  }
+
+  Widget _trackTable(LimitUpTrackSnapshot t, List<LimitUpTrackItem> items) {
+    final onTap = widget.onTrackTap;
+    List<DataCell> cells(List<DataCell> list, LimitUpTrackItem x) {
+      if (onTap == null) return list;
+      final cb = () => onTap(x, selectedDay ?? t.date);
+      return list.map((c) => DataCell(c.child, onTap: cb)).toList();
+    }
+
+    return FitDataTable(
+      minTableWidth: 860,
+      horizontalPadding: 4,
+      child: DataTable(
+        columnSpacing: 14,
+        horizontalMargin: 12,
+        headingTextStyle: _headingStyle,
+        dataRowMinHeight: 42,
+        dataRowMaxHeight: 46,
+        columns: const [
+          DataColumn(label: Text('名称 / 代码')),
+          DataColumn(label: Text('昨日连板')),
+          DataColumn(label: Text('昨日类型')),
+          DataColumn(label: Text('今开')),
+          DataColumn(label: Text('最高')),
+          DataColumn(label: Text('今日收盘 / 涨跌幅')),
+          DataColumn(label: Text('今日状态')),
+          DataColumn(label: Text('成交额')),
+          DataColumn(label: Text('行业')),
+        ],
+        rows: items.map((x) {
+          final b = x.yesterdayBoards <= 0 ? 1 : x.yesterdayBoards;
+          return DataRow(cells: cells([
+            _trackNameCell(x),
+            DataCell(StatusChip(
+              label: '$b 板',
+              color: b >= 3
+                  ? AppColors.up
+                  : b == 2
+                      ? AppColors.warn
+                      : AppColors.primary,
+            )),
+            DataCell(Text(x.yesterdayType.isEmpty ? '—' : x.yesterdayType,
+                style: const TextStyle(fontSize: 12, color: AppColors.inkSoft))),
+            _pctCell(x.openPct),
+            _pctCell(x.highPct),
+            _trackPriceCell(x),
+            DataCell(_trackStatusChip(x)),
+            _amountCell(x.todayAmountWan),
+            _textCell(x.industry),
+          ], x));
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _trackHistory(LimitUpTrackSnapshot t) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text('近 ${t.history.length} 个交易日追踪',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.inkSoft)),
+              const SizedBox(width: 8),
+              const Text('看昨日涨停溢价与晋级率的连续变化',
+                  style: TextStyle(fontSize: 11, color: AppColors.muted)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FitDataTable(
+            minTableWidth: 680,
+            horizontalPadding: 4,
+            child: DataTable(
+              columnSpacing: 16,
+              horizontalMargin: 12,
+              headingTextStyle: _headingStyle,
+              dataRowMinHeight: 34,
+              dataRowMaxHeight: 38,
+              columns: const [
+                DataColumn(label: Text('交易日')),
+                DataColumn(label: Text('昨日涨停')),
+                DataColumn(label: Text('平均涨幅')),
+                DataColumn(label: Text('中位数')),
+                DataColumn(label: Text('收红率')),
+                DataColumn(label: Text('晋级率')),
+                DataColumn(label: Text('炸板')),
+                DataColumn(label: Text('跌停')),
+                DataColumn(label: Text('大跌≥5%')),
+              ],
+              rows: t.history.map((h) {
+                final avg = h.avgPct;
+                return DataRow(cells: [
+                  DataCell(Text(h.day,
+                      style: AppTheme.number.copyWith(fontSize: 12))),
+                  DataCell(Text('${h.total} 只',
+                      style: AppTheme.number.copyWith(fontSize: 12))),
+                  DataCell(Text(avg == null ? '—' : signedPct(avg),
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: avg == null
+                              ? AppColors.muted
+                              : (avg >= 0 ? AppColors.up : AppColors.down)))),
+                  DataCell(Text(h.medianPct == null
+                      ? '—'
+                      : signedPct(h.medianPct!),
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          color: h.medianPct == null
+                              ? AppColors.muted
+                              : (h.medianPct! >= 0
+                                  ? AppColors.up
+                                  : AppColors.down)))),
+                  DataCell(Text('${h.redRate.toStringAsFixed(1)}%',
+                      style: AppTheme.number.copyWith(fontSize: 12))),
+                  DataCell(Text('${h.promotionRate.toStringAsFixed(1)}%',
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: h.promotionRate >= 20
+                              ? AppColors.up
+                              : AppColors.inkSoft))),
+                  DataCell(Text('${h.brokenCount}',
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          color: h.brokenCount > 0
+                              ? AppColors.warn
+                              : AppColors.muted))),
+                  DataCell(Text('${h.limitDownCount}',
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          color: h.limitDownCount > 0
+                              ? AppColors.down
+                              : AppColors.muted))),
+                  DataCell(Text('${h.bigDropCount}',
+                      style: AppTheme.number.copyWith(
+                          fontSize: 12,
+                          color: h.bigDropCount > 0
+                              ? AppColors.down
+                              : AppColors.muted))),
+                ]);
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '目标交易日沿用同日打板池名单（东财优先）；更早的历史日按本地日线近似。',
+            style: TextStyle(fontSize: 10, color: AppColors.muted),
+          ),
+        ],
+      ),
     );
   }
 

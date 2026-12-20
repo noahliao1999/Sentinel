@@ -1,6 +1,8 @@
 import '../../core/api_client.dart';
 import '../../core/format.dart';
 
+double? _nullableDouble(dynamic v) => v == null ? null : asDouble(v);
+
 /// 从日线衍生的真实市场数据（涨停/连板、板块龙头）。
 /// 数据口径说明由后端返回，前端原样展示，不伪装成实时行情。
 class MarketRepository {
@@ -51,6 +53,17 @@ class MarketRepository {
       if (refresh) 'refresh': 'true',
     });
     return LimitPoolsSnapshot.fromJson(_asMap(data));
+  }
+
+  /// 昨日涨停今日追踪：上一交易日涨停板在目标日的表现与历史序列。
+  Future<LimitUpTrackSnapshot> limitUpTrack(
+      {String? day, int history = 10, bool refresh = false}) async {
+    final data = await _api.get('/api/v1/analysis/market/limitup-track', query: {
+      if (day != null) 'day': day,
+      'history': '$history',
+      if (refresh) 'refresh': 'true',
+    });
+    return LimitUpTrackSnapshot.fromJson(_asMap(data));
   }
 
   /// 个股详情：近期真实日线 + 统计 + 次日涨停经验概率。
@@ -1301,6 +1314,238 @@ class LimitUpItem {
 }
 
 /// 打板四池快照（涨停板 / 涨停炸板 / 跌停板 / 跌停炸板）。
+
+/// 昨日涨停今日追踪：上一交易日涨停板在目标交易日的整体与个股表现。
+class LimitUpTrackSnapshot {
+  LimitUpTrackSnapshot({
+    required this.available,
+    required this.date,
+    required this.prevDate,
+    required this.source,
+    required this.fromEastmoney,
+    required this.note,
+    required this.summary,
+    required this.items,
+    required this.history,
+  });
+
+  final bool available;
+  final String date;
+  final String prevDate;
+  final String source;
+  final bool fromEastmoney;
+  final String note;
+  final LimitUpTrackSummary summary;
+  final List<LimitUpTrackItem> items;
+  final List<LimitUpTrackDay> history;
+
+  factory LimitUpTrackSnapshot.fromJson(Map<String, dynamic> json) {
+    final sum = json['summary'] is Map
+        ? Map<String, dynamic>.from(json['summary'])
+        : <String, dynamic>{};
+    return LimitUpTrackSnapshot(
+      available: json['available'] == true,
+      date: dateLabel(json['date']),
+      prevDate: dateLabel(json['prev_date']),
+      source: json['source']?.toString() ?? 'local_daily',
+      fromEastmoney: json['from_eastmoney'] == true,
+      note: json['note']?.toString() ?? '',
+      summary: LimitUpTrackSummary.fromJson(sum),
+      items: ((json['items'] as List?) ?? [])
+          .whereType<Map>()
+          .map((e) => LimitUpTrackItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      history: ((json['history'] as List?) ?? [])
+          .whereType<Map>()
+          .map((e) => LimitUpTrackDay.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
+}
+
+class LimitUpTrackSummary {
+  LimitUpTrackSummary({
+    required this.total,
+    required this.traded,
+    required this.suspended,
+    required this.avgPct,
+    required this.medianPct,
+    required this.maxPct,
+    required this.minPct,
+    required this.redCount,
+    required this.redRate,
+    required this.downCount,
+    required this.flatCount,
+    required this.avgOpenPct,
+    required this.promotedCount,
+    required this.promotionRate,
+    required this.brokenCount,
+    required this.brokenRate,
+    required this.limitDownCount,
+    required this.limitDownRate,
+    required this.bigDropCount,
+    required this.bigDropRate,
+  });
+
+  final int total;
+  final int traded;
+  final int suspended;
+  final double? avgPct;
+  final double? medianPct;
+  final double? maxPct;
+  final double? minPct;
+  final int redCount;
+  final double redRate;
+  final int downCount;
+  final int flatCount;
+  final double? avgOpenPct;
+  final int promotedCount;
+  final double promotionRate;
+  final int brokenCount;
+  final double brokenRate;
+  final int limitDownCount;
+  final double limitDownRate;
+  final int bigDropCount;
+  final double bigDropRate;
+
+  factory LimitUpTrackSummary.fromJson(Map<String, dynamic> json) =>
+      LimitUpTrackSummary(
+        total: asInt(json['total']),
+        traded: asInt(json['traded']),
+        suspended: asInt(json['suspended']),
+        avgPct: _nullableDouble(json['avg_pct']),
+        medianPct: _nullableDouble(json['median_pct']),
+        maxPct: _nullableDouble(json['max_pct']),
+        minPct: _nullableDouble(json['min_pct']),
+        redCount: asInt(json['red_count']),
+        redRate: asDouble(json['red_rate']),
+        downCount: asInt(json['down_count']),
+        flatCount: asInt(json['flat_count']),
+        avgOpenPct: _nullableDouble(json['avg_open_pct']),
+        promotedCount: asInt(json['promoted_count']),
+        promotionRate: asDouble(json['promotion_rate']),
+        brokenCount: asInt(json['broken_count']),
+        brokenRate: asDouble(json['broken_rate']),
+        limitDownCount: asInt(json['limit_down_count']),
+        limitDownRate: asDouble(json['limit_down_rate']),
+        bigDropCount: asInt(json['big_drop_count']),
+        bigDropRate: asDouble(json['big_drop_rate']),
+      );
+}
+
+class LimitUpTrackItem {
+  LimitUpTrackItem({
+    required this.code,
+    required this.tsCode,
+    required this.name,
+    required this.industry,
+    required this.yesterdayBoards,
+    required this.yesterdayClose,
+    required this.yesterdayType,
+    required this.yesterdayStat,
+    required this.todayClose,
+    required this.todayPct,
+    required this.openPct,
+    required this.highPct,
+    required this.lowPct,
+    required this.todayAmountWan,
+    required this.status,
+    required this.statusLabel,
+    required this.promoted,
+    required this.broken,
+    required this.limitDown,
+    required this.nextBoards,
+  });
+
+  final String code;
+  final String tsCode;
+  final String name;
+  final String industry;
+  final int yesterdayBoards;
+  final double? yesterdayClose;
+  final String yesterdayType;
+  final String yesterdayStat;
+  final double? todayClose;
+  final double? todayPct;
+  final double? openPct;
+  final double? highPct;
+  final double? lowPct;
+  final double? todayAmountWan;
+  final String status;
+  final String statusLabel;
+  final bool promoted;
+  final bool broken;
+  final bool limitDown;
+  final int? nextBoards;
+
+  String get displayName => name.isNotEmpty ? name : code;
+
+  factory LimitUpTrackItem.fromJson(Map<String, dynamic> json) => LimitUpTrackItem(
+        code: json['code']?.toString() ?? '',
+        tsCode: json['ts_code']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        industry: json['industry']?.toString() ?? '',
+        yesterdayBoards: asInt(json['yesterday_boards']),
+        yesterdayClose: _nullableDouble(json['yesterday_close']),
+        yesterdayType: json['yesterday_type']?.toString() ?? '',
+        yesterdayStat: json['yesterday_stat']?.toString() ?? '',
+        todayClose: _nullableDouble(json['today_close']),
+        todayPct: _nullableDouble(json['today_pct']),
+        openPct: _nullableDouble(json['open_pct']),
+        highPct: _nullableDouble(json['high_pct']),
+        lowPct: _nullableDouble(json['low_pct']),
+        todayAmountWan: _nullableDouble(json['today_amount_wan']),
+        status: json['status']?.toString() ?? '',
+        statusLabel: json['status_label']?.toString() ?? '',
+        promoted: json['promoted'] == true,
+        broken: json['broken'] == true,
+        limitDown: json['limit_down'] == true,
+        nextBoards: json['next_boards'] == null ? null : asInt(json['next_boards']),
+      );
+}
+
+class LimitUpTrackDay {
+  LimitUpTrackDay({
+    required this.day,
+    required this.prevDay,
+    required this.total,
+    required this.avgPct,
+    required this.medianPct,
+    required this.redRate,
+    required this.promotedCount,
+    required this.promotionRate,
+    required this.brokenCount,
+    required this.limitDownCount,
+    required this.bigDropCount,
+  });
+
+  final String day;
+  final String prevDay;
+  final int total;
+  final double? avgPct;
+  final double? medianPct;
+  final double redRate;
+  final int promotedCount;
+  final double promotionRate;
+  final int brokenCount;
+  final int limitDownCount;
+  final int bigDropCount;
+
+  factory LimitUpTrackDay.fromJson(Map<String, dynamic> json) => LimitUpTrackDay(
+        day: dateLabel(json['day']),
+        prevDay: dateLabel(json['prev_day']),
+        total: asInt(json['total']),
+        avgPct: _nullableDouble(json['avg_pct']),
+        medianPct: _nullableDouble(json['median_pct']),
+        redRate: asDouble(json['red_rate']),
+        promotedCount: asInt(json['promoted_count']),
+        promotionRate: asDouble(json['promotion_rate']),
+        brokenCount: asInt(json['broken_count']),
+        limitDownCount: asInt(json['limit_down_count']),
+        bigDropCount: asInt(json['big_drop_count']),
+      );
+}
+
 class LimitPoolsSnapshot {
   LimitPoolsSnapshot({
     required this.date,
