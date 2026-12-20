@@ -268,4 +268,14 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('详情页：宽窗口下近期日线表格撑满卡片', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    expect(tester.getSize(find.byType(DataTable)).width, greaterThan(1200));
+  });
 }

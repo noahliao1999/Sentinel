@@ -257,3 +257,49 @@ class PageHeader extends StatelessWidget {
     );
   }
 }
+
+/// 自适应数据表容器。
+///
+/// Flutter 的 DataTable 列默认是 IntrinsicColumnWidth(flex: 1)，只有拿到**有限宽度**
+/// 才会把剩余空间按列均分撑满；直接套横向 SingleChildScrollView 时父级给的是无限宽度，
+/// 表格会按内容收缩、右侧空出一块。这里用 LayoutBuilder 取可用宽度并给表格一个有限宽度：
+/// - 窗口够宽：表格撑满容器，列宽按 flex 均分；
+/// - 窗口过窄：保持 minTableWidth 并允许横向滚动，避免列被挤扁。
+class FitDataTable extends StatelessWidget {
+  const FitDataTable({
+    super.key,
+    required this.child,
+    this.minTableWidth = 0,
+    this.horizontalPadding = 0,
+  });
+
+  final Widget child;
+
+  /// 表格最小宽度；窗口比它更窄时才启用横向滚动。
+  final double minTableWidth;
+
+  /// 左右留白。
+  final double horizontalPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth - horizontalPadding * 2;
+        final double? width;
+        if (available.isFinite && available > minTableWidth) {
+          width = available;
+        } else if (minTableWidth > 0) {
+          width = minTableWidth;
+        } else {
+          width = null;
+        }
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+          child: width == null ? child : SizedBox(width: width, child: child),
+        );
+      },
+    );
+  }
+}

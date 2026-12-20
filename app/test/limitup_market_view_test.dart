@@ -201,4 +201,16 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('涨停封板率'), findsOneWidget);
   });
+
+  testWidgets('宽窗口下四池表格撑满可用宽度，右边不留空白', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    // 1400 窗口扣除外层 padding 与卡片 padding 后仍应有 1200+ 的表格宽度；
+    // 旧实现按内容收缩只有 ~750，右侧会空一大块。
+    expect(tester.getSize(find.byType(DataTable)).width, greaterThan(1200));
+  });
 }

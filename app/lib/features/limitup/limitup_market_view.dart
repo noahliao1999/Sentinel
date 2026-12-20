@@ -545,9 +545,11 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
       default:
         table = _tableBrokenDown(items);
     }
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+    // 列数越多最小宽度越大；窗口够宽时由 FitDataTable 把列均分撑满卡片。
+    const minWidths = [720.0, 660.0, 720.0, 580.0];
+    return FitDataTable(
+      minTableWidth: minWidths[_pool],
+      horizontalPadding: 4,
       child: table,
     );
   }
@@ -864,8 +866,8 @@ class _LimitUpMarketViewState extends MarketDataState<LimitUpMarketView> {
                   fontWeight: FontWeight.w600,
                   color: AppColors.muted)),
           const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          FitDataTable(
+            minTableWidth: 480,
             child: DataTable(
               columnSpacing: 18,
               columns: const [

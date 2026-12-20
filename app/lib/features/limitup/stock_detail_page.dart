@@ -465,8 +465,8 @@ class _StockDetailPageState extends State<StockDetailPage> {
         if (bars.isEmpty)
           const EmptyHint(text: '暂无日线')
         else
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          FitDataTable(
+            minTableWidth: 760,
             child: DataTable(
               columnSpacing: 16,
               headingTextStyle: const TextStyle(
