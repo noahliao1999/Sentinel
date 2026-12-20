@@ -4,6 +4,7 @@ import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
+import '../stock/stock_detail_route.dart';
 import 'leaders_market_view.dart';
 import 'leaders_models.dart';
 import 'leaders_store.dart';
@@ -100,7 +101,16 @@ class _LeadersPageState extends State<LeadersPage> {
           ),
           const SizedBox(height: 16),
           if (_tab == 0)
-            LeadersMarketView(baseUrl: _baseUrl)
+            LeadersMarketView(
+              baseUrl: _baseUrl,
+              onStockTap: (code, day, name) => openStockDetail(
+                context,
+                code: code,
+                day: day,
+                name: name,
+                baseUrl: _baseUrl,
+              ),
+            )
           else
             _buildLocalView(items, sectors),
         ],

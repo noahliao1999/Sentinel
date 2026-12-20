@@ -6,6 +6,7 @@ import '../../core/app_theme.dart';
 import '../../core/format.dart';
 import '../../core/local_store.dart';
 import '../../core/ui.dart';
+import '../stock/stock_detail_route.dart';
 import 'after_close_watch.dart';
 import 'funds_models.dart';
 import 'funds_store.dart';
@@ -23,6 +24,11 @@ class FundsPage extends StatefulWidget {
 class _FundsPageState extends State<FundsPage> {
   late final FundStore _store;
   bool _loadingQuotes = false;
+
+  String get _serverUrl {
+    final url = widget.store.readString('server.baseUrl') ?? '';
+    return url.trim().isEmpty ? ApiClient.defaultBaseUrl : url;
+  }
 
   @override
   void initState() {
@@ -364,7 +370,16 @@ class _FundsPageState extends State<FundsPage> {
                         ],
                         rows: account.positions.map((p) {
                           return DataRow(cells: [
-                            DataCell(Text(p.code)),
+                            DataCell(
+                              Text(p.code,
+                                  style: const TextStyle(
+                                      color: AppColors.primary,
+                                      fontWeight: FontWeight.w600)),
+                              onTap: () => openStockDetail(context,
+                                  code: p.code,
+                                  name: p.name,
+                                  baseUrl: _serverUrl),
+                            ),
                             DataCell(Text(p.name)),
                             DataCell(Text('${p.shares}')),
                             DataCell(Text(money(p.costPrice))),
@@ -441,7 +456,14 @@ class _FundsPageState extends State<FundsPage> {
                             DataCell(Text(t.isBuy ? '买入' : '卖出',
                                 style: TextStyle(
                                     color: t.isBuy ? AppColors.up : AppColors.down))),
-                            DataCell(Text('${t.code} ${t.name}')),
+                            DataCell(
+                              Text('${t.code} ${t.name}',
+                                  style: const TextStyle(color: AppColors.primary)),
+                              onTap: () => openStockDetail(context,
+                                  code: t.code,
+                                  name: t.name,
+                                  baseUrl: _serverUrl),
+                            ),
                             DataCell(Text(money(t.price))),
                             DataCell(Text('${t.shares}')),
                             DataCell(Text(money(t.fee))),

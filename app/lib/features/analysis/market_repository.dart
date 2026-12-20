@@ -81,6 +81,38 @@ class MarketRepository {
     });
     return ReturnDistribution.fromJson(_asMap(data));
   }
+
+  /// 大模型研判：把详情页的本地真实统计交给用户自配模型分析。
+  Future<AiReview> aiReview(String code,
+      {String? day, List<String> dimensions = const []}) async {
+    final data = await _api.post(
+      '/api/v1/analysis/stock/ai-review',
+      body: {
+        'code': code,
+        if (day != null && day.isNotEmpty) 'day': day,
+        'dimensions': dimensions.where((d) => d.isNotEmpty).toList(),
+      },
+      timeout: const Duration(seconds: 120),
+    );
+    return AiReview.fromJson(_asMap(data));
+  }
+
+  Future<LlmConfig> llmConfig() async =>
+      LlmConfig.fromJson(_asMap(await _api.get('/api/v1/config/llm')));
+
+  Future<LlmConfig> saveLlmConfig({
+    required String baseUrl,
+    required String model,
+    String apiKey = '',
+  }) async =>
+      LlmConfig.fromJson(_asMap(await _api.put('/api/v1/config/llm', body: {
+        'base_url': baseUrl,
+        'model': model,
+        'api_key': apiKey,
+      })));
+
+  Future<void> clearLlmConfig() async =>
+      await _api.delete('/api/v1/config/llm');
 }
 
 /// 次日涨幅分布（上涨/下跌分区，各含阶段档位），可按维度单选或多选组合重算。
@@ -169,6 +201,53 @@ class ReturnDistribution {
       ciHighPct: json['ci_high_pct'] == null ? null : asDouble(json['ci_high_pct']),
     );
   }
+}
+
+/// 大模型研判结果：模型原文 + 使用的模型名。
+class AiReview {
+  AiReview({
+    required this.available,
+    required this.content,
+    required this.model,
+    required this.date,
+    required this.note,
+  });
+
+  final bool available;
+  final String content;
+  final String model;
+  final String date;
+  final String note;
+
+  factory AiReview.fromJson(Map<String, dynamic> json) => AiReview(
+        available: json['available'] == true,
+        content: json['content']?.toString() ?? '',
+        model: json['model']?.toString() ?? '',
+        date: json['date']?.toString() ?? '',
+        note: json['note']?.toString() ?? '',
+      );
+}
+
+/// 本机大模型配置（密钥只返回是否已设置）。
+class LlmConfig {
+  LlmConfig({
+    required this.baseUrl,
+    required this.model,
+    required this.apiKeySet,
+    required this.configured,
+  });
+
+  final String baseUrl;
+  final String model;
+  final bool apiKeySet;
+  final bool configured;
+
+  factory LlmConfig.fromJson(Map<String, dynamic> json) => LlmConfig(
+        baseUrl: json['base_url']?.toString() ?? '',
+        model: json['model']?.toString() ?? '',
+        apiKeySet: json['api_key_set'] == true,
+        configured: json['configured'] == true,
+      );
 }
 
 /// 上涨或下跌一侧：总概率 + 基准 + 各阶段档位。

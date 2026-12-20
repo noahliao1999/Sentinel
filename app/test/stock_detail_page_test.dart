@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:app/core/api_client.dart';
 import 'package:app/core/app_theme.dart';
 import 'package:app/features/analysis/market_repository.dart';
-import 'package:app/features/limitup/stock_detail_page.dart';
+import 'package:app/features/stock/stock_detail_page.dart';
 
 class _FakeRepo extends MarketRepository {
   _FakeRepo() : super(ApiClient(baseUrl: 'http://127.0.0.1:1'));
@@ -19,6 +19,19 @@ class _FakeRepo extends MarketRepository {
   Future<ReturnDistribution> returnDistribution(String code, String day,
       {List<String> dimensions = const [], int lookback = 420}) async {
     return ReturnDistribution.fromJson(distJson(dimensions));
+  }
+
+  @override
+  Future<AiReview> aiReview(String code,
+      {String? day, List<String> dimensions = const []}) async {
+    return AiReview.fromJson({
+      'available': true,
+      'code': code,
+      'date': day ?? '2026-12-18',
+      'model': 'gpt-4o-mini',
+      'content': '次日上涨概率偏高，注意炸板风险。',
+      'note': '模型输出仅供参考。',
+    });
   }
 }
 
@@ -289,7 +302,7 @@ void main() {
   });
 
   testWidgets('详情页：三维研判展示综合分与三个维度，可展开分项', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(1080, 1400));
+    await tester.binding.setSurfaceSize(const Size(1080, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     await tester.pumpWidget(_app());
@@ -310,6 +323,42 @@ void main() {
     expect(find.textContaining('量比（量能）'), findsOneWidget);
     expect(find.text('资金面为量价代理指标。'), findsOneWidget);
 
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('详情页：AI 研判卡可生成并展示模型输出', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 2200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    expect(find.text('AI 研判'), findsOneWidget);
+    expect(find.text('生成研判'), findsOneWidget);
+    await tester.tap(find.text('生成研判'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('次日上涨概率偏高，注意炸板风险。'), findsOneWidget);
+    expect(find.textContaining('模型 gpt-4o-mini'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('详情页：不传交易日时使用后端返回的最近交易日', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark,
+      home: StockDetailPage(
+        code: '002045.SZ',
+        baseUrl: 'http://127.0.0.1:1',
+        repository: _FakeRepo(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('国光电器'), findsWidgets);
+    expect(find.textContaining('2026-12-18'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 

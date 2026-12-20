@@ -5,22 +5,24 @@ import '../../core/app_theme.dart';
 import '../../core/format.dart';
 import '../../core/ui.dart';
 import '../analysis/market_repository.dart';
-import 'limit_pool_logic.dart';
+import '../limitup/limit_pool_logic.dart';
+import '../settings/settings_page.dart';
 
-/// 个股详情（从打板四池点击个股进入）。
-/// 信息层级：① 次日涨停概率（重点）② 依据（分层因子 + 样本）③ 近期真实日线。
+/// 共用个股详情页：打板、龙头、量化候选、持仓等任何入口都可进入。
+/// day 为空时由后端取最近交易日；页内所有模块使用详情返回的实际日期。
+/// 信息层级：① 行情与涨停概率 ② 涨跌分布与三维研判 ③ 近期真实日线 ④ AI 研判。
 class StockDetailPage extends StatefulWidget {
   const StockDetailPage({
     super.key,
     required this.code,
-    required this.day,
+    this.day,
     required this.baseUrl,
-    required this.name,
+    this.name = '',
     this.repository,
   });
 
   final String code;
-  final String day;
+  final String? day;
   final String baseUrl;
   final String name;
   final MarketRepository? repository;
@@ -32,6 +34,7 @@ class StockDetailPage extends StatefulWidget {
 class _StockDetailPageState extends State<StockDetailPage> {
   MarketRepository? _repo;
   StockDetail? _detail;
+  String? _effectiveDay;
   String? _error;
   bool _loading = true;
 
@@ -49,6 +52,7 @@ class _StockDetailPageState extends State<StockDetailPage> {
       if (!mounted) return;
       setState(() {
         _detail = d;
+        _effectiveDay = d.date.isNotEmpty ? d.date : widget.day;
         _error = d.available ? null : (d.note.isEmpty ? '暂无该股数据' : d.note);
         _loading = false;
       });
@@ -68,7 +72,7 @@ class _StockDetailPageState extends State<StockDetailPage> {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          tooltip: '返回打板池',
+          tooltip: '返回',
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Row(
@@ -109,10 +113,17 @@ class _StockDetailPageState extends State<StockDetailPage> {
                       _oddsCard(d),
                       const SizedBox(height: 16),
                       _DistributionCard(
-                        code: widget.code,
-                        day: widget.day,
+                        code: d.code.isNotEmpty ? d.code : widget.code,
+                        day: _effectiveDay ?? '',
                         baseUrl: widget.baseUrl,
                         repository: _repo,
+                      ),
+                      const SizedBox(height: 16),
+                      _AiReviewCard(
+                        code: d.code.isNotEmpty ? d.code : widget.code,
+                        day: _effectiveDay,
+                        repository: _repo,
+                        baseUrl: widget.baseUrl,
                       ),
                       const SizedBox(height: 16),
                       _factorsCard(d),
@@ -730,6 +741,120 @@ class _FactorsCardState extends State<_FactorsCard> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 大模型研判卡：把本页的结构化统计交给用户自配的 OpenAI 兼容接口分析。
+/// 模型配置在设置页填写，密钥只存本机；模型输出仅作研究参考。
+class _AiReviewCard extends StatefulWidget {
+  const _AiReviewCard({
+    required this.code,
+    required this.day,
+    required this.repository,
+    required this.baseUrl,
+  });
+
+  final String code;
+  final String? day;
+  final MarketRepository? repository;
+  final String baseUrl;
+
+  @override
+  State<_AiReviewCard> createState() => _AiReviewCardState();
+}
+
+class _AiReviewCardState extends State<_AiReviewCard> {
+  AiReview? _review;
+  String? _error;
+  bool _busy = false;
+
+  Future<void> _generate() async {
+    if (widget.repository == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final r = await widget.repository!.aiReview(widget.code, day: widget.day);
+      if (!mounted) return;
+      setState(() {
+        _review = r.available ? r : null;
+        _error = r.available ? null : (r.note.isEmpty ? '未获得分析结果' : r.note);
+        _busy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _busy = false;
+      });
+    }
+  }
+
+  void _openSettings() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => SettingsPage(baseUrl: widget.baseUrl),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final review = _review;
+    final needsConfig = _error != null && _error!.contains('配置大模型');
+    return SectionCard(
+      title: 'AI 研判',
+      subtitle: '${widget.day ?? '最近交易日'} · 结构化数据（含三维组合）交由自配模型分析，仅供参考',
+      action: OutlinedButton.icon(
+        icon: Icon(_busy ? Icons.hourglass_top : Icons.auto_awesome, size: 14),
+        label: Text(_busy ? '分析中…' : (review == null ? '生成研判' : '重新生成')),
+        onPressed: _busy ? null : _generate,
+      ),
+      children: [
+        if (needsConfig)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              children: [
+                Expanded(child: NoticeBanner(text: _error!, color: AppColors.warn)),
+                const SizedBox(width: 10),
+                OutlinedButton(onPressed: _openSettings, child: const Text('去设置')),
+              ],
+            ),
+          )
+        else if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: NoticeBanner(text: _error!, color: AppColors.muted),
+          ),
+        if (_busy)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          )
+        else if (review != null)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceAlt,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.line),
+            ),
+            child: SelectableText(
+              review.content,
+              style: const TextStyle(fontSize: 12, height: 1.6, color: AppColors.ink),
+            ),
+          ),
+        if (review != null) ...[
+          const SizedBox(height: 8),
+          Text('模型 ${review.model} · ${review.note}',
+              style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+        ],
+        if (review == null && !_busy && !needsConfig)
+          Text('未配置模型时，请到左下角设置中填写 OpenAI 兼容的 API 地址与模型名。',
+              style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+      ],
     );
   }
 }

@@ -1,0 +1,200 @@
+"""个股大模型研判：把本地真实统计打包成结构化数据，交给用户自配的模型分析。
+
+模型配置完全由用户在本机设置页填写（OpenAI 兼容接口），本模块只负责：
+1. 汇总个股详情、涨停概率、三维因子、涨跌分布等真实统计；
+2. 形成中文 prompt 并调用模型；
+3. 原样返回模型文本，不替模型编造结论。
+
+历史经验频率非预测，返回内容仅供研究参考。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from ...core.analysis import next_limit
+from ...core.analysis import return_distribution as dist_module
+from ...services import llm_store
+
+router = APIRouter(prefix="/analysis/stock", tags=["个股详情"])
+
+SYSTEM_PROMPT = (
+    "你是 A 股短线交易研究员。用户会提供一只股票某交易日的本地真实日线统计、"
+    "次日涨停经验概率、资金/技术/情绪三维分数，以及按同状态历史样本计算的次日涨幅分布。"
+    "请严格基于给出的数据做研判，不要编造没有提供的数值。输出简洁的中文 markdown，"
+    "包含：① 次日上涨/下跌的概率判断与依据（引用具体数值）；"
+    "② 资金面、技术面、情绪面各自的关键信号；③ 风险提示与次日需要盯盘的触发条件。"
+    "明确说明这些是历史经验频率而非预测，不构成投资建议。控制在 400 字以内。"
+)
+
+
+class AIReviewRequest(BaseModel):
+    code: str
+    day: date | None = None
+    dimensions: list[str] = []
+
+
+def _views(code: str, target: date, dims: list[str]) -> list[dict]:
+    """基准 + 单维度 + 用户所选组合的涨跌分布摘要。"""
+    combos: list[list[str]] = [[]]
+    for d in ("fund", "tech", "emotion"):
+        combos.append([d])
+    # 默认带上三维组合，让模型能直接比较单一维度与组合视角
+    combo = dims or ["fund", "tech", "emotion"]
+    if combo not in combos:
+        combos.append(combo)
+    out = []
+    for c in combos:
+        r = dist_module.distribution(code, target, c)
+        if not r.get("available"):
+            continue
+        def bucket(label: str) -> dict | None:
+            for b in r.get("buckets") or []:
+                if b.get("label") == label:
+                    return {"概率%": b.get("prob_pct"), "基准%": b.get("base_pct")}
+            return None
+        out.append({
+            "视角": r.get("dimension_label"),
+            "同档样本": r.get("samples"),
+            "上涨%": r["up"]["prob_pct"],
+            "下跌%": r["down"]["prob_pct"],
+            "封板%": bucket("封板"),
+            "9%+未封%": bucket("9%+未封"),
+            "9%+跌停%": bucket("9%+跌停"),
+        })
+    return out
+
+
+def _payload(detail: dict, dims: list[str]) -> dict:
+    q = detail.get("quote") or {}
+    stats = detail.get("stats") or {}
+    odds = detail.get("odds") or {}
+    factors = detail.get("factors") or {}
+    pool = detail.get("pool_detail") or {}
+    bars = detail.get("bars") or []
+    return {
+        "股票": {"代码": detail.get("code"), "名称": detail.get("name"),
+                 "行业": detail.get("industry"), "交易日": detail.get("date")},
+        "当日行情": {
+            "收盘价": q.get("close"), "涨跌幅%": q.get("pct_chg"),
+            "成交额万元": q.get("amount_wan"), "量比": q.get("vol_ratio"),
+            "连板数": q.get("boards"), "一字板": q.get("one_word"),
+            "T字板": q.get("t_word"), "收盘封涨停": q.get("sealed_up"),
+        },
+        "近期统计": {
+            "5日涨幅%": stats.get("pct_5d"), "10日涨幅%": stats.get("pct_10d"),
+            "20日涨幅%": stats.get("pct_20d"),
+            "20日涨停次数": stats.get("limitup_20d"),
+            "20日炸板次数": stats.get("broken_20d"),
+            "20日最高连板": stats.get("max_boards_20d"),
+            "20日均量比": stats.get("avg_vol_ratio_20d"),
+            "股价相对20日均线%": stats.get("vs_ma20_pct"),
+        },
+        "次日涨停经验概率": {
+            "概率%": odds.get("prob_pct"), "原始命中率%": odds.get("raw_rate_pct"),
+            "全市场基准%": odds.get("base_rate_pct"), "样本数": odds.get("sample_count"),
+            "统计口径": odds.get("level"), "95%区间": [odds.get("ci_low_pct"), odds.get("ci_high_pct")],
+            "分层因子": odds.get("factors"),
+        },
+        "三维研判": {
+            "综合分": factors.get("overall"),
+            "维度": [
+                {"名称": d.get("name"), "分数": d.get("score"), "等级": d.get("level"),
+                 "分项": [{"名称": i.get("name"), "数值": i.get("value")}
+                          for i in (d.get("items") or [])]}
+                for d in (factors.get("dimensions") or [])
+            ],
+        },
+        "次日涨幅分布": _views(detail.get("code", ""),
+                                 date.fromisoformat(detail["date"]), dims),
+        "当日榜单明细": ({
+            "所属池": pool.get("pool"), "首次封板": pool.get("first_time"),
+            "最后封板": pool.get("last_time"), "封单万元": pool.get("fund_wan"),
+            "成交额万元": pool.get("amount_wan"), "开板次数": pool.get("open_times"),
+            "连板数": pool.get("boards"), "涨停统计": pool.get("stat"),
+        } if pool.get("available") else None),
+        "最近日线": [
+            {"日期": b.get("day"), "涨跌幅%": b.get("pct_chg"),
+             "收盘": b.get("close"), "量比": b.get("vol_ratio"),
+             "连板": b.get("boards"), "状态": b.get("state")}
+            for b in bars[-10:]
+        ],
+    }
+
+
+def _endpoint(base_url: str) -> str:
+    base = base_url.rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    if base.endswith("/v1"):
+        return base + "/chat/completions"
+    return base + "/v1/chat/completions"
+
+
+@router.post("/ai-review")
+def ai_review(payload: AIReviewRequest):
+    cfg = llm_store.load_config()
+    if not cfg["base_url"] or not cfg["model"]:
+        raise HTTPException(status_code=400, detail="尚未配置大模型，请先在设置中填写 API 地址与模型名")
+    code = (payload.code or "").strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="code 不能为空")
+    dims = [d for d in (payload.dimensions or []) if d in ("fund", "tech", "emotion")]
+
+    from .stock_detail import _latest_data_day  # 延迟导入，避免路由初始化顺序耦合
+    target = payload.day or _latest_data_day()
+    if target is None:
+        raise HTTPException(status_code=404, detail="本地暂无日线数据，请先拉取")
+    try:
+        detail = next_limit.detail(code, target, lookback_days=420, bars=30)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"计算个股详情失败：{exc}")
+    if not detail.get("available"):
+        raise HTTPException(status_code=400,
+                            detail=detail.get("note") or "该股在目标日无可用行情")
+
+    data = _payload(detail, dims)
+    user_prompt = (
+        "请分析以下个股数据（均为收盘后本地真实日线统计）：\n"
+        + json.dumps(data, ensure_ascii=False, default=str)
+    )
+    headers = {"Content-Type": "application/json"}
+    if cfg["api_key"]:
+        headers["Authorization"] = f"Bearer {cfg['api_key']}"
+    body = {
+        "model": cfg["model"],
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": 0.3,
+    }
+    try:
+        resp = httpx.post(_endpoint(cfg["base_url"]), json=body,
+                          headers=headers, timeout=90.0)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"连接大模型失败：{exc}")
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=502,
+                            detail=f"大模型返回错误（HTTP {resp.status_code}）：{resp.text[:300]}")
+    try:
+        choices = resp.json().get("choices") or []
+        content = (choices[0].get("message") or {}).get("content") or ""
+    except ValueError:
+        raise HTTPException(status_code=502, detail="大模型返回的不是有效 JSON")
+    if not content.strip():
+        raise HTTPException(status_code=502, detail="大模型返回了空内容")
+
+    return {
+        "available": True,
+        "code": detail.get("code"),
+        "date": detail.get("date"),
+        "model": cfg["model"],
+        "content": content,
+        "note": "模型输出仅供参考；数据为历史经验频率，非预测，不构成投资建议。",
+    }

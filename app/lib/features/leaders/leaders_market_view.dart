@@ -9,9 +9,12 @@ import '../analysis/market_widgets.dart';
 
 /// 板块龙头的真实数据视图：从本地日线 + 行业分类计算得出。
 class LeadersMarketView extends StatefulWidget {
-  const LeadersMarketView({super.key, required this.baseUrl});
+  const LeadersMarketView({super.key, required this.baseUrl, this.onStockTap});
 
   final String baseUrl;
+
+  /// 点击板块龙头进入共用个股详情页。
+  final void Function(String code, String? day, String name)? onStockTap;
 
   @override
   State<LeadersMarketView> createState() => _LeadersMarketViewState();
@@ -143,9 +146,14 @@ class _LeadersMarketViewState extends MarketDataState<LeadersMarketView> {
                             color: s.hotDays5d >= 3
                                 ? AppColors.primary
                                 : AppColors.inkSoft))),
-                    DataCell(Text(
-                        '${s.leaderName} ${s.leaderCode}'
-                        '${s.leaderBoards > 0 ? ' · ${s.leaderBoards}板' : ''}')),
+                    DataCell(
+                      Text('${s.leaderName} ${s.leaderCode}'
+                          '${s.leaderBoards > 0 ? ' · ${s.leaderBoards}板' : ''}'),
+                      onTap: widget.onStockTap == null
+                          ? null
+                          : () => widget.onStockTap!(
+                              s.leaderCode, selectedDay, s.leaderName),
+                    ),
                     DataCell(Text(signedPct(s.leaderPctChg),
                         style: AppTheme.number.copyWith(
                             color: s.leaderPctChg >= 0

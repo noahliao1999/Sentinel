@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import 'core/api_client.dart';
 import 'core/app_theme.dart';
 import 'core/local_store.dart';
 import 'features/funds/funds_page.dart';
 import 'features/leaders/leaders_page.dart';
 import 'features/limitup/limitup_page.dart';
 import 'features/quant/quant_page.dart';
+import 'features/settings/settings_page.dart';
 
 /// 面向 macOS 桌面的哨兵客户端。
 /// 与 H5 共用后端 API；全部本地数据无需登录。
@@ -26,6 +28,11 @@ class SentinelApp extends StatefulWidget {
 
 class _SentinelAppState extends State<SentinelApp> {
   int _index = 0;
+
+  String get _baseUrl {
+    final url = widget.store.readString('server.baseUrl') ?? '';
+    return url.trim().isEmpty ? ApiClient.defaultBaseUrl : url;
+  }
 
   static const _destinations = <NavigationRailDestination>[
     NavigationRailDestination(
@@ -120,6 +127,16 @@ class _SentinelAppState extends State<SentinelApp> {
                             ),
                           ),
                           const SizedBox(height: 10),
+                          IconButton(
+                            tooltip: '设置（大模型）',
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    SettingsPage(baseUrl: _baseUrl),
+                              ),
+                            ),
+                            icon: const Icon(Icons.settings_outlined, size: 18),
+                          ),
                           IconButton(
                             onPressed: () => showAboutDialog(
                               context: context,

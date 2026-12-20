@@ -4,6 +4,7 @@ import '../../core/api_client.dart';
 import '../../core/app_theme.dart';
 import '../../core/format.dart';
 import '../../core/ui.dart';
+import '../stock/stock_detail_route.dart';
 import 'odds_models.dart';
 import 'quant_models.dart';
 import 'quant_repository.dart';
@@ -291,11 +292,17 @@ class _OddsPageState extends State<OddsPage> {
         children: [
           Row(
             children: [
-              Text(c.tsCode,
-                  style: AppTheme.number.copyWith(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.ink)),
+              InkWell(
+                onTap: () => openStockDetail(context,
+                    code: c.tsCode,
+                    day: _day,
+                    baseUrl: widget.api.baseUrl),
+                child: Text(c.tsCode,
+                    style: AppTheme.number.copyWith(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary)),
+              ),
               const SizedBox(width: 10),
               StatusChip(label: oddsVerdictText(v), color: vColor),
               const Spacer(),
