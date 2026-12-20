@@ -141,6 +141,50 @@ def _summarize(items: list[dict]) -> dict:
     }
 
 
+def _group_stats(items: list[dict], key_fn, labels: list[tuple[str, str]]) -> list[dict]:
+    """按分组键聚合表现（只保留有样本的分组）。"""
+    out: list[dict] = []
+    for key, label in labels:
+        bucket = [x for x in items if key_fn(x) == key]
+        if not bucket:
+            continue
+        s = _summarize(bucket)
+        out.append({
+            "key": key,
+            "label": label,
+            "total": s["total"],
+            "traded": s["traded"],
+            "promoted_count": s["promoted_count"],
+            "promotion_rate": s["promotion_rate"],
+            "broken_count": s["broken_count"],
+            "avg_pct": s["avg_pct"],
+            "red_rate": s["red_rate"],
+            "avg_open_pct": s["avg_open_pct"],
+        })
+    return out
+
+
+def _breakdown(items: list[dict]) -> dict:
+    """按昨日连板高度与昨日封板类型拆分赚钱效应（决定打首板还是接力、一字能否接）。"""
+    def board_key(x: dict) -> str:
+        b = int(x.get("yesterday_boards") or 1)
+        return "1" if b <= 1 else ("2" if b == 2 else "3+")
+
+    def type_key(x: dict) -> str:
+        t = x.get("yesterday_type") or ""
+        if t == "一字板":
+            return "one_word"
+        if t == "回封":
+            return "resume"
+        return "normal"
+
+    return {
+        "boards": _group_stats(items, board_key, [("1", "首板"), ("2", "2板"), ("3+", "3板+")]),
+        "types": _group_stats(items, type_key,
+                              [("one_word", "一字板"), ("resume", "回封"), ("normal", "普通封板")]),
+    }
+
+
 def _history_row(day: date, prev: date) -> dict:
     """历史某一交易日：昨日由本地日线封板近似，今日按本地日线算表现。"""
     prev_codes = market._sealed_codes_cached(prev.isoformat())
@@ -285,6 +329,7 @@ def track(day: date, history: int = 10, refresh: bool = False) -> dict:
         "from_eastmoney": src == "eastmoney",
         "note": note,
         "summary": summary,
+        "breakdown": _breakdown(items),
         "items": items,
         "history": history_rows,
     }

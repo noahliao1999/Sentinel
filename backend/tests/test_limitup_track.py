@@ -109,6 +109,24 @@ def test_track_summary_and_status():
     # 排序：昨日连板数降序（2 板在前）
     assert out["items"][0]["code"] == "000001"
 
+    # 分梯队/分封板类型拆解：首板 4 只（3 只有行情），2 板 1 只晋级
+    bd = out["breakdown"]
+    assert bd["boards"][0]["key"] == "1" and bd["boards"][0]["label"] == "首板"
+    first = bd["boards"][0]
+    assert first["total"] == 4 and first["traded"] == 3
+    assert first["promoted_count"] == 0 and first["promotion_rate"] == 0.0
+    assert first["avg_pct"] == -1.0 and first["red_rate"] == 66.7
+    assert first["broken_count"] == 1
+    second = bd["boards"][1]
+    assert second["key"] == "2" and second["total"] == 1
+    assert second["promoted_count"] == 1 and second["promotion_rate"] == 100.0
+    assert second["avg_pct"] == 10.0 and second["avg_open_pct"] == 9.5
+    types = {t["key"]: t for t in bd["types"]}
+    assert types["one_word"]["total"] == 1 and types["one_word"]["broken_count"] == 1
+    assert types["resume"]["total"] == 1 and types["resume"]["promotion_rate"] == 100.0
+    assert types["normal"]["total"] == 3 and types["normal"]["avg_pct"] == -4.0
+    assert types["normal"]["red_rate"] == 50.0
+
     # 历史序列：目标日沿用详情口径，历史日按本地封板近似
     assert len(out["history"]) == 2
     assert out["history"][0]["day"] == "2026-12-18"
