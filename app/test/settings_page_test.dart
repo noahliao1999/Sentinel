@@ -112,24 +112,42 @@ class _FakeSettingsRepo extends SettingsRepository {
     permissionRefresh = refresh;
     return TusharePermission(
       ok: true,
-      tier: 'feature',
-      tierLabel: '特色档（约 4000～5000 积分及以上）',
-      message: '可访问基础、2000 积分及特色数据接口。',
-      note: 'Tushare 官方没有查询当前积分的接口；本结果按代表接口实测推断。',
+      tier: 'tier_5000',
+      tierLabel: '5000 积分及以上',
+      message: '积分接口最高可访问 5000 积分档；独立权限已开通 2 项。',
+      note: 'Tushare 没有查询当前积分的接口；积分档位按可用接口的官方门槛推断下限。',
       checkedAt: '2026-12-21T18:56:35+08:00',
       checks: [
         PermissionCheck(api: 'daily', name: '日线行情', minPoints: '120 起',
-            allowed: true, reason: ''),
+            allowed: true, reason: '', category: 'points'),
         PermissionCheck(api: 'daily_basic', name: '每日指标（量比 / 换手）',
-            minPoints: '2000 起', allowed: true, reason: ''),
-        PermissionCheck(api: 'news', name: '新闻资讯', minPoints: '单独权限',
-            allowed: false, reason: '没有接口访问权限'),
+            minPoints: '2000 起', allowed: true, reason: '', category: 'points'),
+        PermissionCheck(api: 'news', name: '新闻资讯', minPoints: '单独开通',
+            allowed: false, reason: '没有接口访问权限', category: 'standalone'),
         PermissionCheck(api: 'stk_mins', name: '历史分时（stk_mins）',
-            minPoints: '单独权限', allowed: true, reason: ''),
+            minPoints: '单独开通', allowed: true, reason: '', category: 'standalone'),
         PermissionCheck(api: 'rt_min', name: '实时分时（rt_min）',
-            minPoints: '单独权限', allowed: true, reason: ''),
+            minPoints: '单独开通', allowed: true, reason: '', category: 'standalone'),
         PermissionCheck(api: 'rt_k', name: '实时分钟（rt_k）',
-            minPoints: '单独权限', allowed: false, reason: '没有接口访问权限'),
+            minPoints: '单独开通', allowed: false, reason: '没有接口访问权限',
+            category: 'standalone'),
+      ],
+      points: [
+        PermissionCheck(api: 'daily', name: '日线行情', minPoints: '120 起',
+            allowed: true, reason: '', category: 'points'),
+        PermissionCheck(api: 'daily_basic', name: '每日指标（量比 / 换手）',
+            minPoints: '2000 起', allowed: true, reason: '', category: 'points'),
+      ],
+      standalone: [
+        PermissionCheck(api: 'news', name: '新闻资讯', minPoints: '单独开通',
+            allowed: false, reason: '没有接口访问权限', category: 'standalone'),
+        PermissionCheck(api: 'stk_mins', name: '历史分时（stk_mins）',
+            minPoints: '单独开通', allowed: true, reason: '', category: 'standalone'),
+        PermissionCheck(api: 'rt_min', name: '实时分时（rt_min）',
+            minPoints: '单独开通', allowed: true, reason: '', category: 'standalone'),
+        PermissionCheck(api: 'rt_k', name: '实时分钟（rt_k）',
+            minPoints: '单独开通', allowed: false, reason: '没有接口访问权限',
+            category: 'standalone'),
       ],
     );
   }
@@ -424,14 +442,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.permissionCalls, 1);
     expect(repo.permissionRefresh, isFalse);
-    expect(find.text('特色档（约 4000～5000 积分及以上）'), findsOneWidget);
-    expect(find.textContaining('日线行情（最低 120 起）'), findsOneWidget);
-    expect(find.textContaining('新闻资讯（最低 单独权限）'), findsOneWidget);
+    expect(find.text('5000 积分及以上'), findsOneWidget);
+    expect(find.text('一、积分接口（达到门槛即可调）'), findsOneWidget);
+    expect(find.text('二、独立权限（与积分无关，分别开通）'), findsOneWidget);
+    expect(find.textContaining('日线行情（门槛 120 起）'), findsOneWidget);
+    expect(find.textContaining('新闻资讯（门槛 单独开通）'), findsOneWidget);
     expect(find.text('未开通'), findsNWidgets(2));
     // 分时三项独立展示：历史 / 实时分时可用，实时分钟未开通
-    expect(find.textContaining('历史分时（stk_mins）（最低 单独权限）'), findsOneWidget);
-    expect(find.textContaining('实时分时（rt_min）（最低 单独权限）'), findsOneWidget);
-    expect(find.textContaining('实时分钟（rt_k）（最低 单独权限）'), findsOneWidget);
+    expect(find.textContaining('历史分时（stk_mins）（门槛 单独开通）'), findsOneWidget);
+    expect(find.textContaining('实时分时（rt_min）（门槛 单独开通）'), findsOneWidget);
+    expect(find.textContaining('实时分钟（rt_k）（门槛 单独开通）'), findsOneWidget);
 
     // 重新检测会强制跳过 15 分钟缓存
     await tester.ensureVisible(find.text('重新检测'));
@@ -444,9 +464,10 @@ void main() {
     await tester.ensureVisible(find.text('展开说明'));
     await tester.tap(find.text('展开说明'));
     await tester.pumpAndSettle();
-    expect(find.text('120 积分'), findsOneWidget);
-    expect(find.text('1500 积分'), findsOneWidget);
-    expect(find.textContaining('集合竞价成交'), findsOneWidget);
+    expect(find.text('120'), findsOneWidget);
+    expect(find.text('15000 以上'), findsOneWidget);
+    expect(find.text('¥1500/年'), findsOneWidget);
+    expect(find.textContaining('集合竞价（¥500/年）'), findsOneWidget);
     expect(find.textContaining('本系统实际用到哪些'), findsOneWidget);
     expect(find.text('https://tushare.pro/document/1?doc_id=290'), findsOneWidget);
     expect(tester.takeException(), isNull);

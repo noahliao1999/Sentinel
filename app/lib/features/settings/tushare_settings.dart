@@ -130,6 +130,37 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
     await widget.onRefresh();
   }
 
+  /// 权限项列表：统一渲染，积分接口与独立权限各一组。
+  List<Widget> _checkRows(List<PermissionCheck> checks) => checks
+      .map((c) => Padding(
+            padding: const EdgeInsets.only(bottom: 7),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  c.allowed ? Icons.check_circle_outline : Icons.block_outlined,
+                  size: 15,
+                  color: c.allowed ? AppColors.down : AppColors.muted,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${c.name}（门槛 ${c.minPoints}）',
+                    style: const TextStyle(fontSize: 12, color: AppColors.inkSoft),
+                  ),
+                ),
+                Text(
+                  c.allowed ? '可用' : '未开通',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: c.allowed ? AppColors.down : AppColors.warn,
+                  ),
+                ),
+              ],
+            ),
+          ))
+      .toList();
+
   Future<void> _detectPermission({bool refresh = false}) async {
     setState(() {
       _checkingPermission = true;
@@ -274,7 +305,10 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                 '点右上角「检测权限」开始：只请求少量代表接口，结果缓存 15 分钟；不会回显 Token。',
               )
             else ...[
-              SettingsKv(label: '当前档位', value: _permission!.tierLabel),
+              SettingsKv(
+                label: '积分档位（推断下限）',
+                value: _permission!.tierLabel,
+              ),
               SettingsKv(
                 label: '检测时间',
                 value: _permission!.checkedAt.isEmpty
@@ -283,39 +317,31 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
               ),
               NoticeBanner(text: _permission!.message, color: AppColors.down),
               const SizedBox(height: 10),
-              ..._permission!.checks.map((c) => Padding(
-                    padding: const EdgeInsets.only(bottom: 7),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          c.allowed ? Icons.check_circle_outline : Icons.block_outlined,
-                          size: 15,
-                          color: c.allowed ? AppColors.down : AppColors.muted,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '${c.name}（最低 ${c.minPoints}）',
-                            style: const TextStyle(fontSize: 12, color: AppColors.inkSoft),
-                          ),
-                        ),
-                        Text(
-                          c.allowed ? '可用' : '未开通',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: c.allowed ? AppColors.down : AppColors.warn,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )),
+              const Text('一、积分接口（达到门槛即可调）',
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
+              const SizedBox(height: 6),
+              ..._checkRows(_permission!.points.isNotEmpty
+                  ? _permission!.points
+                  : _permission!.checks
+                      .where((c) => c.category != 'standalone')
+                      .toList()),
+              const SizedBox(height: 10),
+              const Text('二、独立权限（与积分无关，分别开通）',
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
+              const SizedBox(height: 6),
+              ..._checkRows(_permission!.standalone.isNotEmpty
+                  ? _permission!.standalone
+                  : _permission!.checks
+                      .where((c) => c.category == 'standalone')
+                      .toList()),
               const SizedBox(height: 8),
               SettingsNote(_permission!.note),
               const SizedBox(height: 8),
               SettingsNote(
-                '分时权限看 check 列表里的三项：历史分时 stk_mins、实时分时 rt_min、'
-                '实时分钟 rt_k；三者各自独立，显示「有权限（本次探测触发频次限制）」也算已开通。',
+                '分时三项互相独立：历史分时 stk_mins、实时分时 rt_min、实时分钟 rt_k；'
+                '显示「有权限（本次探测触发频次限制）」也算已开通。',
               ),
             ],
           ],
@@ -339,25 +365,27 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                   style: TextStyle(
                       fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
               const SizedBox(height: 8),
+              // 注意：官方表格的「价格（元/年）」是 0/200/500/1000/1500，
+              // 不是积分档位；积分档位是 120/2000以上/5000以上/10000以上/15000以上。
               ...const [
-                ['120 积分', '50 次/分 · 8000 次/天', '仅非复权日线数据'],
-                ['200 积分', '200 次/分 · 每 API 10 万次/天', '常规数据，按各接口文档的积分门槛'],
-                ['500 积分', '500 次/分 · 常规数据无上限', '常规数据；特色数据 300 次/分'],
-                ['1000 积分', '500 次/分', '特色数据（盈利预测、筹码分布、每日胜率、券商金股等）'],
-                ['1500 积分', '500 次/分 · 特色数据无总量限制', '特色数据专属权限与更高频次'],
+                ['120', '50 次/分 · 8000 次/天', '仅非复权日线数据', '0'],
+                ['2000 以上', '200 次/分 · 每 API 10 万次/天', '常规数据，按各接口文档的积分门槛', '200'],
+                ['5000 以上', '500 次/分 · 常规数据无上限', '常规数据全部开放', '500'],
+                ['10000 以上', '500 次/分 · 特色数据 300 次/分', '特色数据（盈利预测、筹码分布、每日胜率、券商金股等）', '1000'],
+                ['15000 以上', '500 次/分 · 特色数据无总量限制', '特色数据专属权限与更高频次', '1500'],
               ].map((r) => Padding(
                     padding: const EdgeInsets.only(bottom: 7),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
-                          width: 86,
+                          width: 78,
                           child: Text(r[0],
                               style: const TextStyle(
                                   fontSize: 11, color: AppColors.inkSoft)),
                         ),
                         SizedBox(
-                          width: 190,
+                          width: 168,
                           child: Text(r[1],
                               style: const TextStyle(
                                   fontSize: 11, color: AppColors.muted)),
@@ -367,18 +395,30 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                               style: const TextStyle(
                                   fontSize: 11, color: AppColors.muted)),
                         ),
+                        SizedBox(
+                          width: 48,
+                          child: Text('¥${r[3]}/年',
+                              style: const TextStyle(
+                                  fontSize: 10, color: AppColors.muted)),
+                        ),
                       ],
                     ),
                   )),
+              const SizedBox(height: 6),
+              const SettingsNote(
+                '接口文档里标 3000 / 4000 起的接口（如限售股解禁、指数每日指标）'
+                '属于「2000 以上」这一档，不是独立积分档位；10000 积分及以上才开放特色数据。',
+              ),
               const SizedBox(height: 12),
               const Text('二、需要单独开通（与积分无关）',
                   style: TextStyle(
                       fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
               const SizedBox(height: 8),
               const SettingsNote(
-                '历史 / 实时分钟线、实时日线、集合竞价成交、新闻资讯、公告、券商研报、'
-                '港股财报、美股日线、期货 / 期权分钟、政策法规库、央行报告等。'
-                '这些权限需单独购买，开通后也按各自频次限制调用。',
+                '历史分钟（¥2000/年）、实时分钟（¥1000/月）、实时日线（¥200/月）、'
+                '集合竞价（¥500/年）、新闻资讯（¥1000/年）、公告（¥1000/年）、'
+                '券商研报（¥500/年）、港股财报 / 美股日线、政策法规库等；'
+                '与积分无关，各自独立开通，开通后按各自频次调用。',
               ),
               const SizedBox(height: 12),
               const Text('三、本系统实际用到哪些',
@@ -391,6 +431,7 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                 'limit_list_d（涨跌停明细）、新闻资讯。'
                 '分时类三个接口（stk_mins 历史分钟 / rt_min 实时分时 / rt_k 实时分钟）权限相互独立，'
                 '是否开通以顶部「当前权限（接口实测）」为准；目前系统只用日线，尚未接入分时数据。'
+                '积分只决定频次与积分接口门槛，与上述独立权限无关。'
                 '当前封板 / 封单信息来自东财公开页面，非实时逐笔。',
               ),
               const SizedBox(height: 10),

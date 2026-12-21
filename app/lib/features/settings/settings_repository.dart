@@ -247,6 +247,7 @@ class PermissionCheck {
     required this.api,
     required this.name,
     required this.minPoints,
+    this.category = 'points',
     required this.allowed,
     required this.reason,
   });
@@ -254,6 +255,7 @@ class PermissionCheck {
   final String api;
   final String name;
   final String minPoints;
+  final String category;   // points=积分接口 / standalone=独立权限
   final bool allowed;
   final String reason;
 
@@ -261,6 +263,7 @@ class PermissionCheck {
         api: json['api']?.toString() ?? '',
         name: json['name']?.toString() ?? '',
         minPoints: json['min_points']?.toString() ?? '',
+        category: json['category']?.toString() ?? 'points',
         allowed: json['allowed'] == true,
         reason: json['reason']?.toString() ?? '',
       );
@@ -275,6 +278,8 @@ class TusharePermission {
     required this.note,
     required this.checkedAt,
     required this.checks,
+    this.points = const [],
+    this.standalone = const [],
   });
 
   final bool ok;
@@ -284,6 +289,8 @@ class TusharePermission {
   final String note;
   final String checkedAt;
   final List<PermissionCheck> checks;
+  final List<PermissionCheck> points;
+  final List<PermissionCheck> standalone;
 
   factory TusharePermission.fromJson(Map<String, dynamic> json) => TusharePermission(
         ok: json['ok'] == true,
@@ -293,6 +300,14 @@ class TusharePermission {
         note: json['note']?.toString() ?? '',
         checkedAt: json['checked_at']?.toString() ?? '',
         checks: ((json['checks'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => PermissionCheck.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        points: ((json['points'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => PermissionCheck.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        standalone: ((json['standalone'] as List?) ?? const [])
             .whereType<Map>()
             .map((e) => PermissionCheck.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
