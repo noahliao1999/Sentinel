@@ -364,8 +364,9 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                 '判定口径：用本地最近交易日实测，唯一标准是本次是否真拉到数据行。'
                 '返回 0 行或被限频都算「未拉到数据」，不算可用——'
                 '限频和没权限对你来说结果一样：一行数据都拿不到。'
-                '官方没有查询积分的 API，接口能否拉到数据不能反推积分；'
-                '准确积分请登录官网权限中心查看。',
+                'HTTP 接口没有查积分的 api_name（user 返回 40101），'
+                '能否拉到数据也不能反推积分；准确积分请登录官网权限中心查看。'
+                '门槛标注取接口文档页现行值（见下方说明），非过时汇总表数字。',
               ),
               const SizedBox(height: 8),
               SettingsNote(
@@ -436,8 +437,11 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                   )),
               const SizedBox(height: 6),
               const SettingsNote(
-                '接口文档里标 3000 / 4000 起的接口（如限售股解禁、指数每日指标）'
-                '属于「2000 以上」这一档，不是独立积分档位；10000 积分及以上才开放特色数据。',
+                '注意：官方两份文件数字不一致——汇总表(doc_id=290/108)把限售股解禁、'
+                '指数每日指标、期权日线标成 3000/4000/5000，但各接口文档页'
+                '(doc_id=160/128/159)现行是 120/2000/2000。本页权限清单采用接口页口径，'
+                '所以 2000 积分能调这三个接口是正常的，不是权限异常，'
+                '更不是数据造假。10000 积分及以上才开放特色数据。',
               ),
               const SizedBox(height: 12),
               const Text('二、需要单独开通（与积分无关）',

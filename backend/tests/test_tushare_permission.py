@@ -105,3 +105,17 @@ def test_zero_rows_not_counted_as_available():
     assert ok is False and "0 行" in reason
     ok, _ = ss._probe_allowed(0, "", 5575)
     assert ok is True
+
+
+def test_thresholds_use_current_api_doc_not_stale_summary():
+    """门槛标注用接口文档页现行值，不用过时汇总表数字。
+
+    官方汇总表(doc_id=290/108)写 share_float/index_dailybasic/opt_daily
+    为 3000/4000/5000，但接口页(doc_id=160/128/159)现行是 120/2000/2000。
+    用旧数字会让 2000 积分用户误以为「越权」（实为假矛盾）。
+    """
+    thresholds = {name: minimum for name, _, minimum, _, _, _ in ss._PERMISSION_PROBES}
+    assert thresholds["share_float"] == "120"
+    assert thresholds["index_dailybasic"] == "2000 起"
+    assert thresholds["opt_daily"] == "2000 起"
+    assert thresholds["fund_portfolio"] == "5000 起"  # 这个两处一致，确实无权限

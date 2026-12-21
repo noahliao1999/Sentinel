@@ -122,10 +122,14 @@ _PERMISSION_PROBES = [
     ("moneyflow", "个股资金流向", "2000", "points",
      {"trade_date": ""}, "ts_code,trade_date,net_mf_amount"),
     ("top_list", "龙虎榜每日明细", "2000", "points", {"trade_date": ""}, ""),
-    ("share_float", "限售股解禁", "3000", "points", {}, ""),
-    ("index_dailybasic", "指数每日指标", "4000 起", "points",
+    # 门槛采用各「接口文档页」现行值，不用过时的汇总表数字：
+    # 汇总表 doc_id=290/108 把 share_float/index_dailybasic/opt_daily 写成
+    # 3000/4000/5000，但接口页(doc_id=160/128/159)现行是 120/2000/2000。
+    # 用旧数字会造成「2000 积分却能用 5000 门槛接口」的假矛盾。
+    ("share_float", "限售股解禁", "120", "points", {}, ""),
+    ("index_dailybasic", "指数每日指标", "2000 起", "points",
      {"trade_date": ""}, "ts_code,trade_date,pe"),
-    ("opt_daily", "期权日线行情", "5000 起", "points", {"trade_date": ""}, ""),
+    ("opt_daily", "期权日线行情", "2000 起", "points", {"trade_date": ""}, ""),
     ("fund_portfolio", "公募基金持仓", "5000 起", "points", {}, ""),
     ("adj_factor", "复权因子", "文档未单列", "points",
      {"trade_date": ""}, "ts_code,trade_date,adj_factor"),
@@ -274,9 +278,12 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
         "tier": tier,
         "tier_label": tier_label,
         "message": message,
-        "note": "Tushare 没有查询当前积分的 API；接口能否调通不能反推积分"
-                "（文档门槛实际执行宽松），所以这里不给出任何积分数字。"
-                "积分数请到官网「权限中心」查看；独立权限（分钟 / 新闻 / 集合竞价等）"
+        "note": "Tushare 的 HTTP 数据接口没有查积分的 api_name（user 接口返回 40101），"
+                "接口能否拉到数据也不能反推积分，所以这里不给出任何积分数字；"
+                "积分请到官网「权限中心」查看。门槛标注采用各接口文档页的现行值："
+                "官方汇总表(doc_id=290/108)把 share_float/index_dailybasic/opt_daily "
+                "写成 3000/4000/5000，但接口页(doc_id=160/128/159)现行是 120/2000/2000，"
+                "两处冲突，本页以接口页为准。独立权限（分钟 / 新闻 / 集合竞价等）"
                 "与积分无关，需分别开通。",
         "checked_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "checks": checks,
