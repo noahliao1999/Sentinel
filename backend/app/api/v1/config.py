@@ -82,6 +82,12 @@ def check_tushare(payload: TushareCheckPayload):
     return settings_service.check_tushare(payload.token)
 
 
+@router.get("/config/tushare/permission")
+def tushare_permission(refresh: bool = False):
+    """实测当前 Token 能访问哪些 Tushare 数据接口，推断权限档位。"""
+    return settings_service.tushare_permission(refresh=refresh)
+
+
 @router.post("/config/llm/test")
 def test_llm():
     """用已保存的大模型配置发一条最小请求，验证地址、模型名与密钥。"""

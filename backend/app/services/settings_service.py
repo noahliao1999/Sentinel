@@ -106,6 +106,101 @@ def overview(server_url: str = "") -> dict:
     }
 
 
+# 权限探测：用少量代表性接口实测当前 Token 能访问哪些数据。
+# Tushare 官方不提供「查询当前积分」的 API（user 接口不存在），
+# 因此只能按接口权限推断档位，结果须标注为「实测推断」，不冒充官方积分数字。
+_PERMISSION_PROBES = [
+    ("daily", "日线行情", "120 起", {"trade_date": ""}, "ts_code,trade_date,close"),
+    ("daily_basic", "每日指标（量比 / 换手）", "2000 起",
+     {"trade_date": ""}, "ts_code,trade_date,turnover_rate,volume_ratio"),
+    ("moneyflow", "个股资金流向", "2000",
+     {"trade_date": ""}, "ts_code,trade_date,net_mf_amount"),
+    ("adj_factor", "复权因子", "2000", {"trade_date": ""}, "ts_code,trade_date,adj_factor"),
+    ("index_dailybasic", "指数每日指标（特色）", "4000 起",
+     {"trade_date": ""}, "ts_code,trade_date,pe"),
+    ("limit_list_d", "涨跌停明细", "单独权限", {"trade_date": ""}, "ts_code,trade_date,name"),
+    ("news", "新闻资讯", "单独权限", {}, ""),
+]
+_permission_cache: dict[str, tuple[float, dict]] = {}
+_PERMISSION_TTL = 900  # 15 分钟内不重复探测（探测会消耗接口调用次数）
+
+
+def _probe_params(name: str, params: dict, day8: str) -> dict:
+    if name == "news":
+        return {
+            "start_date": f"{day8[:4]}-{day8[4:6]}-{day8[6:]} 00:00:00",
+            "end_date": f"{day8[:4]}-{day8[4:6]}-{day8[6:]} 23:59:59",
+        }
+    return {k: (day8 if k == "trade_date" else v) for k, v in params.items()}
+
+
+def tushare_permission(token: str = "", refresh: bool = False) -> dict:
+    """实测当前 Token 的数据权限，按接口开通情况推断档位。
+
+    只返回接口是否可用与脱敏后的错误信息，绝不回传 Token。
+    """
+    value = (token or "").strip() or token_store.load_token()
+    if not value:
+        return {"ok": False, "message": "尚未填写或保存 Tushare Token",
+                "checks": [], "tier": "", "tier_label": ""}
+
+    cache_key = mask_secret(value)
+    cached = _permission_cache.get(cache_key)
+    if (not refresh and cached is not None
+            and time.time() - cached[0] < _PERMISSION_TTL):
+        return cached[1]
+
+    day8 = (date.today() - timedelta(days=7)).strftime("%Y%m%d")
+    checks: list[dict] = []
+    for name, label, minimum, params, fields in _PERMISSION_PROBES:
+        item = {"api": name, "name": label, "min_points": minimum,
+                "allowed": False, "reason": ""}
+        try:
+            resp = httpx.post(
+                "https://api.tushare.pro",
+                json={"api_name": name, "token": value,
+                      "params": _probe_params(name, params, day8),
+                      "fields": fields},
+                timeout=12.0,
+            )
+            payload = resp.json()
+            code = payload.get("code")
+            msg = str(payload.get("msg") or "")
+            item["allowed"] = code == 0
+            if not item["allowed"]:
+                item["reason"] = (msg or f"接口返回码 {code}").replace(value, "***")[:160]
+        except Exception as exc:  # 网络故障与限频都记为不可用，不伪装成功
+            item["reason"] = str(exc).replace(value, "***")[:160]
+        checks.append(item)
+
+    allowed = {c["api"] for c in checks if c["allowed"]}
+    if "daily" not in allowed:
+        tier, tier_label = "unknown", "无法确认（日线接口不可用）"
+        message = "当前 Token 连日线接口都不可用，请检查 Token 或网络。"
+    elif "index_dailybasic" in allowed:
+        tier, tier_label = "feature", "特色档（约 4000～5000 积分及以上）"
+        message = "可访问基础、2000 积分及特色数据接口。"
+    elif allowed & {"daily_basic", "moneyflow", "adj_factor"}:
+        tier, tier_label = "standard", "标准档（约 2000 积分及以上）"
+        message = "可访问日线、每日指标、资金流与复权因子等 2000 积分接口。"
+    else:
+        tier, tier_label = "basic", "基础档（约 120 积分）"
+        message = "目前只能确认非复权日线可用，每日指标等 2000 积分接口不可用。"
+
+    result = {
+        "ok": True,
+        "tier": tier,
+        "tier_label": tier_label,
+        "message": message,
+        "note": "Tushare 官方没有查询当前积分的接口；本结果按代表接口实测推断，"
+                "不是官方积分数字。单独权限（分钟 / 新闻 / 集合竞价等）需另行开通。",
+        "checked_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "checks": checks,
+    }
+    _permission_cache[cache_key] = (time.time(), result)
+    return result
+
+
 def check_tushare(token: str = "") -> dict:
     """验证 Tushare Token 是否可用（传空串时验证已保存的 Token）。"""
     value = (token or "").strip() or token_store.load_token()
@@ -226,6 +321,9 @@ def clear_caches() -> dict:
         cleared.append("watchlist")
     except Exception:  # pragma: no cover
         pass
+
+    _permission_cache.clear()
+    cleared.append("tushare.permission")
 
     return {
         "ok": True,

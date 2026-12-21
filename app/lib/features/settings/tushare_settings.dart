@@ -30,9 +30,12 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
   bool _saving = false;
   bool _checking = false;
   bool _refreshingIndustry = false;
+  bool _checkingPermission = false;
+  bool _guideOpen = false;
   String? _error;
   String? _message;
   CheckResult? _check;
+  TusharePermission? _permission;
 
   TushareInfo get _info => widget.overview.tushare;
 
@@ -125,6 +128,28 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
       _message = 'Token 已清除，历史数据仍保留在本地。';
     });
     await widget.onRefresh();
+  }
+
+  Future<void> _detectPermission({bool refresh = false}) async {
+    setState(() {
+      _checkingPermission = true;
+      _error = null;
+    });
+    try {
+      final r = await widget.repository.tusharePermission(refresh: refresh);
+      if (!mounted) return;
+      setState(() {
+        _checkingPermission = false;
+        _permission = r;
+        if (!r.ok) _error = r.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _checkingPermission = false;
+        _error = '权限检测失败：$e';
+      });
+    }
   }
 
   Future<void> _refreshIndustry() async {
@@ -229,6 +254,144 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
             const SettingsNote(
               '说明：Tushare 200 积分档即可拉取日线；限频或权限不足时会明确报错，不会用假数据填充。',
             ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SectionCard(
+          title: '当前权限（接口实测）',
+          subtitle: '用当前 Token 请求几个代表接口，看实际能拉哪些数据；Tushare 没有查询积分的接口，档位是实测推断。',
+          action: SettingsSecondaryButton(
+            label: _permission == null ? '检测权限' : '重新检测',
+            icon: Icons.fact_check_outlined,
+            onPressed: (configured && !_checkingPermission)
+                ? () => _detectPermission(refresh: _permission != null)
+                : null,
+            busy: _checkingPermission,
+          ),
+          children: [
+            if (_permission == null)
+              const SettingsNote(
+                '点右上角「检测权限」开始：只请求少量代表接口，结果缓存 15 分钟；不会回显 Token。',
+              )
+            else ...[
+              SettingsKv(label: '当前档位', value: _permission!.tierLabel),
+              SettingsKv(
+                label: '检测时间',
+                value: _permission!.checkedAt.isEmpty
+                    ? '—'
+                    : _permission!.checkedAt.replaceFirst('T', ' '),
+              ),
+              NoticeBanner(text: _permission!.message, color: AppColors.down),
+              const SizedBox(height: 10),
+              ..._permission!.checks.map((c) => Padding(
+                    padding: const EdgeInsets.only(bottom: 7),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          c.allowed ? Icons.check_circle_outline : Icons.block_outlined,
+                          size: 15,
+                          color: c.allowed ? AppColors.down : AppColors.muted,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${c.name}（最低 ${c.minPoints}）',
+                            style: const TextStyle(fontSize: 12, color: AppColors.inkSoft),
+                          ),
+                        ),
+                        Text(
+                          c.allowed ? '可用' : '未开通',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: c.allowed ? AppColors.down : AppColors.warn,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )),
+              const SizedBox(height: 8),
+              SettingsNote(_permission!.note),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
+        SectionCard(
+          title: 'Tushare 有哪些数据权限',
+          subtitle: '两类权限：① 按积分门槛开放的常规接口；② 需单独开通的权限（分钟、实时、新闻等）。',
+          action: TextButton.icon(
+            onPressed: () => setState(() => _guideOpen = !_guideOpen),
+            icon: Icon(_guideOpen ? Icons.expand_less : Icons.expand_more, size: 18),
+            label: Text(_guideOpen ? '收起' : '展开说明'),
+          ),
+          children: [
+            if (!_guideOpen)
+              const SettingsNote(
+                '展开可查看积分档位对照、独立权限清单，以及本系统实际用到哪些接口。',
+              )
+            else ...[
+              const Text('一、积分档位（官方《积分与频次权限对应表》）',
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
+              const SizedBox(height: 8),
+              ...const [
+                ['120 积分', '50 次/分 · 8000 次/天', '仅非复权日线数据'],
+                ['200 积分', '200 次/分 · 每 API 10 万次/天', '常规数据，按各接口文档的积分门槛'],
+                ['500 积分', '500 次/分 · 常规数据无上限', '常规数据；特色数据 300 次/分'],
+                ['1000 积分', '500 次/分', '特色数据（盈利预测、筹码分布、每日胜率、券商金股等）'],
+                ['1500 积分', '500 次/分 · 特色数据无总量限制', '特色数据专属权限与更高频次'],
+              ].map((r) => Padding(
+                    padding: const EdgeInsets.only(bottom: 7),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 86,
+                          child: Text(r[0],
+                              style: const TextStyle(
+                                  fontSize: 11, color: AppColors.inkSoft)),
+                        ),
+                        SizedBox(
+                          width: 190,
+                          child: Text(r[1],
+                              style: const TextStyle(
+                                  fontSize: 11, color: AppColors.muted)),
+                        ),
+                        Expanded(
+                          child: Text(r[2],
+                              style: const TextStyle(
+                                  fontSize: 11, color: AppColors.muted)),
+                        ),
+                      ],
+                    ),
+                  )),
+              const SizedBox(height: 12),
+              const Text('二、需要单独开通（与积分无关）',
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
+              const SizedBox(height: 8),
+              const SettingsNote(
+                '历史 / 实时分钟线、实时日线、集合竞价成交、新闻资讯、公告、券商研报、'
+                '港股财报、美股日线、期货 / 期权分钟、政策法规库、央行报告等。'
+                '这些权限需单独购买，开通后也按各自频次限制调用。',
+              ),
+              const SizedBox(height: 12),
+              const Text('三、本系统实际用到哪些',
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
+              const SizedBox(height: 8),
+              const SettingsNote(
+                '已用：daily（历史日线）、stock_basic（行业分类）、trade_cal（交易日）、'
+                'adj_factor（复权因子）。未用：daily_basic / moneyflow（本地日线不含量比与换手率）、'
+                'limit_list_d（涨跌停明细）、分钟线 / 新闻（未开通单独权限）。'
+                '要做盘中竞价监控，需要额外开通集合竞价或实时分钟权限；'
+                '当前封板 / 封单信息来自东财公开页面，非实时逐笔。',
+              ),
+              const SizedBox(height: 10),
+              const SettingsKv(label: '官方权限表', value: 'https://tushare.pro/document/1?doc_id=290', mono: true),
+              const SettingsKv(label: '接口积分表', value: 'https://tushare.pro/document/1?doc_id=108', mono: true),
+              const SettingsKv(label: '权限中心', value: 'https://tushare.pro/weborder/#/permission', mono: true),
+            ],
           ],
         ),
         const SizedBox(height: 16),

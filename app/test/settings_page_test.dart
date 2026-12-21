@@ -103,6 +103,30 @@ class _FakeSettingsRepo extends SettingsRepository {
   String? pulledStart;
   String? pulledEnd;
   int overviewCalls = 0;
+  int permissionCalls = 0;
+  bool permissionRefresh = false;
+
+  @override
+  Future<TusharePermission> tusharePermission({bool refresh = false}) async {
+    permissionCalls++;
+    permissionRefresh = refresh;
+    return TusharePermission(
+      ok: true,
+      tier: 'feature',
+      tierLabel: '特色档（约 4000～5000 积分及以上）',
+      message: '可访问基础、2000 积分及特色数据接口。',
+      note: 'Tushare 官方没有查询当前积分的接口；本结果按代表接口实测推断。',
+      checkedAt: '2026-12-21T18:56:35+08:00',
+      checks: [
+        PermissionCheck(api: 'daily', name: '日线行情', minPoints: '120 起',
+            allowed: true, reason: ''),
+        PermissionCheck(api: 'daily_basic', name: '每日指标（量比 / 换手）',
+            minPoints: '2000 起', allowed: true, reason: ''),
+        PermissionCheck(api: 'news', name: '新闻资讯', minPoints: '单独权限',
+            allowed: false, reason: '没有接口访问权限'),
+      ],
+    );
+  }
 
   @override
   Future<SettingsOverview> overview() async {
@@ -376,6 +400,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.readString('ui.startPage'), '3');
     expect(find.textContaining('下次启动将默认打开「大盘情绪」'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('设置 · Tushare：实测权限档位、接口清单与权限说明', (tester) async {
+    final repo = _FakeSettingsRepo()..savedToken = 'tok-abcd1234';
+    await tester.pumpWidget(
+        _host(repo, initialTab: SettingsTab.tushare));
+    await tester.pumpAndSettle();
+
+    expect(find.text('当前权限（接口实测）'), findsOneWidget);
+    expect(find.text('Tushare 有哪些数据权限'), findsOneWidget);
+    expect(repo.permissionCalls, 0);
+
+    await tester.ensureVisible(find.text('检测权限'));
+    await tester.tap(find.text('检测权限'));
+    await tester.pumpAndSettle();
+    expect(repo.permissionCalls, 1);
+    expect(repo.permissionRefresh, isFalse);
+    expect(find.text('特色档（约 4000～5000 积分及以上）'), findsOneWidget);
+    expect(find.textContaining('日线行情（最低 120 起）'), findsOneWidget);
+    expect(find.textContaining('新闻资讯（最低 单独权限）'), findsOneWidget);
+    expect(find.text('未开通'), findsOneWidget);
+
+    // 重新检测会强制跳过 15 分钟缓存
+    await tester.ensureVisible(find.text('重新检测'));
+    await tester.tap(find.text('重新检测'));
+    await tester.pumpAndSettle();
+    expect(repo.permissionCalls, 2);
+    expect(repo.permissionRefresh, isTrue);
+
+    // 权限说明：积分档、独立权限、本系统用到的接口与官方链接
+    await tester.ensureVisible(find.text('展开说明'));
+    await tester.tap(find.text('展开说明'));
+    await tester.pumpAndSettle();
+    expect(find.text('120 积分'), findsOneWidget);
+    expect(find.text('1500 积分'), findsOneWidget);
+    expect(find.textContaining('集合竞价成交'), findsOneWidget);
+    expect(find.textContaining('本系统实际用到哪些'), findsOneWidget);
+    expect(find.text('https://tushare.pro/document/1?doc_id=290'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

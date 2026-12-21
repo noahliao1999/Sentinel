@@ -44,6 +44,14 @@ class SettingsRepository {
         timeout: const Duration(seconds: 40),
       )));
 
+  /// 实测当前 Token 的接口权限并推断档位（后端 15 分钟内缓存）。
+  Future<TusharePermission> tusharePermission({bool refresh = false}) async =>
+      TusharePermission.fromJson(_map(await _api.get(
+        '/api/v1/config/tushare/permission',
+        query: {'refresh': refresh.toString()},
+        timeout: const Duration(seconds: 60),
+      )));
+
   /// 用已保存的 Token 刷新行业分类缓存，返回覆盖股票数。
   Future<int> refreshIndustry() async {
     final data = _map(await _api.post(
@@ -230,6 +238,64 @@ class CacheInfo {
         files: asInt(json['files']),
         latest: json['latest']?.toString() ?? '',
         sizeBytes: asInt(json['size_bytes']),
+      );
+}
+
+/// 当前 Token 的数据权限（按代表接口实测推断，非官方积分数字）。
+class PermissionCheck {
+  PermissionCheck({
+    required this.api,
+    required this.name,
+    required this.minPoints,
+    required this.allowed,
+    required this.reason,
+  });
+
+  final String api;
+  final String name;
+  final String minPoints;
+  final bool allowed;
+  final String reason;
+
+  factory PermissionCheck.fromJson(Map<String, dynamic> json) => PermissionCheck(
+        api: json['api']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        minPoints: json['min_points']?.toString() ?? '',
+        allowed: json['allowed'] == true,
+        reason: json['reason']?.toString() ?? '',
+      );
+}
+
+class TusharePermission {
+  TusharePermission({
+    required this.ok,
+    required this.tier,
+    required this.tierLabel,
+    required this.message,
+    required this.note,
+    required this.checkedAt,
+    required this.checks,
+  });
+
+  final bool ok;
+  final String tier;
+  final String tierLabel;
+  final String message;
+  final String note;
+  final String checkedAt;
+  final List<PermissionCheck> checks;
+
+  factory TusharePermission.fromJson(Map<String, dynamic> json) => TusharePermission(
+        ok: json['ok'] == true,
+        tier: json['tier']?.toString() ?? '',
+        tierLabel: json['tier_label']?.toString() ?? '',
+        message: json['message']?.toString() ?? '',
+        note: json['note']?.toString() ?? '',
+        checkedAt: json['checked_at']?.toString() ?? '',
+        checks: ((json['checks'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => PermissionCheck.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
       );
 }
 
