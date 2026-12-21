@@ -7,6 +7,7 @@ import 'features/funds/funds_page.dart';
 import 'features/leaders/leaders_page.dart';
 import 'features/limitup/limitup_page.dart';
 import 'features/macro/macro_page.dart';
+import 'features/market/market_page.dart';
 import 'features/quant/quant_page.dart';
 import 'features/settings/settings_page.dart';
 
@@ -28,7 +29,7 @@ class SentinelApp extends StatefulWidget {
 }
 
 class _SentinelAppState extends State<SentinelApp> {
-  static const _moduleCount = 5; // 设置之前的业务模块数量
+  static const _moduleCount = 6; // 设置之前的业务模块数量
 
   int _index = 0;
   SettingsTab _settingsTab = SettingsTab.service;
@@ -71,6 +72,10 @@ class _SentinelAppState extends State<SentinelApp> {
         icon: Icon(Icons.account_balance_wallet_outlined),
         selectedIcon: Icon(Icons.account_balance_wallet),
         label: Text('资金管理')),
+    NavigationRailDestination(
+        icon: Icon(Icons.storefront_outlined),
+        selectedIcon: Icon(Icons.storefront),
+        label: Text('市场')),
   ];
 
   void _openSettings([SettingsTab? tab]) {
@@ -212,6 +217,7 @@ class _SentinelAppState extends State<SentinelApp> {
                     key: ValueKey('funds-$_fundsEpoch'),
                     store: widget.store,
                   ),
+                  MarketPage(store: widget.store),
                   SettingsPage(
                     key: ValueKey('settings-$baseUrl-$_settingsEpoch'),
                     baseUrl: baseUrl,
