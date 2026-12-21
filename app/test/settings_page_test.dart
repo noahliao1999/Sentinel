@@ -119,13 +119,13 @@ class _FakeSettingsRepo extends SettingsRepository {
       checkedAt: '2026-12-21T18:56:35+08:00',
       checks: [
         PermissionCheck(api: 'daily', name: '日线行情', minPoints: '120 起',
-            allowed: true, reason: '', category: 'points'),
+            allowed: true, rows: 5575, reason: '', category: 'points'),
         PermissionCheck(api: 'daily_basic', name: '每日指标（量比 / 换手）',
-            minPoints: '2000 起', allowed: true, reason: '', category: 'points'),
+            minPoints: '2000 起', allowed: true, rows: 5575, reason: '', category: 'points'),
         PermissionCheck(api: 'news', name: '新闻资讯', minPoints: '单独开通',
             allowed: false, reason: '没有接口访问权限', category: 'standalone'),
         PermissionCheck(api: 'stk_mins', name: '历史分时（stk_mins）',
-            minPoints: '单独开通', allowed: true, reason: '', category: 'standalone'),
+            minPoints: '单独开通', allowed: true, rows: 7, reason: '', category: 'standalone'),
         PermissionCheck(api: 'rt_min', name: '实时分时（rt_min）',
             minPoints: '单独开通', allowed: true, reason: '', category: 'standalone'),
         PermissionCheck(api: 'rt_k', name: '实时分钟（rt_k）',
@@ -134,15 +134,15 @@ class _FakeSettingsRepo extends SettingsRepository {
       ],
       points: [
         PermissionCheck(api: 'daily', name: '日线行情', minPoints: '120 起',
-            allowed: true, reason: '', category: 'points'),
+            allowed: true, rows: 5575, reason: '', category: 'points'),
         PermissionCheck(api: 'daily_basic', name: '每日指标（量比 / 换手）',
-            minPoints: '2000 起', allowed: true, reason: '', category: 'points'),
+            minPoints: '2000 起', allowed: true, rows: 5575, reason: '', category: 'points'),
       ],
       standalone: [
         PermissionCheck(api: 'news', name: '新闻资讯', minPoints: '单独开通',
             allowed: false, reason: '没有接口访问权限', category: 'standalone'),
         PermissionCheck(api: 'stk_mins', name: '历史分时（stk_mins）',
-            minPoints: '单独开通', allowed: true, reason: '', category: 'standalone'),
+            minPoints: '单独开通', allowed: true, rows: 7, reason: '', category: 'standalone'),
         PermissionCheck(api: 'rt_min', name: '实时分时（rt_min）',
             minPoints: '单独开通', allowed: true, reason: '', category: 'standalone'),
         PermissionCheck(api: 'rt_k', name: '实时分钟（rt_k）',
@@ -468,7 +468,8 @@ void main() {
     expect(find.text('15000 以上'), findsOneWidget);
     expect(find.text('¥1500/年'), findsOneWidget);
     expect(find.textContaining('集合竞价（¥500/年）'), findsOneWidget);
-    expect(find.textContaining('为什么不给积分数字'), findsOneWidget);
+    expect(find.textContaining('判定口径'), findsOneWidget);
+    expect(find.textContaining('实测拉到 5575 行数据'), findsWidgets);
     expect(find.textContaining('本系统实际用到哪些'), findsOneWidget);
     expect(find.text('https://tushare.pro/document/1?doc_id=290'), findsOneWidget);
     expect(tester.takeException(), isNull);

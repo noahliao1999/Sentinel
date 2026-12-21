@@ -144,9 +144,22 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    '${c.name}（门槛 ${c.minPoints}）',
-                    style: const TextStyle(fontSize: 12, color: AppColors.inkSoft),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${c.name}（门槛 ${c.minPoints}）',
+                          style: const TextStyle(
+                              fontSize: 12, color: AppColors.inkSoft)),
+                      Text(
+                        c.allowed
+                            ? '实测拉到 ${c.rows} 行数据'
+                            : (c.reason.isEmpty ? '未拉到数据' : c.reason),
+                        style: const TextStyle(
+                            fontSize: 10, color: AppColors.muted),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
                 ),
                 Text(
@@ -340,9 +353,10 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
               SettingsNote(_permission!.note),
               const SizedBox(height: 8),
               SettingsNote(
-                '为什么不给积分数字：官方没有查询积分的 API，且文档写的 3000/4000/5000 '
-                '门槛实际执行宽松（充值 200 元≈2000 积分也可能调通部分高门槛接口），'
-                '所以接口能否调通不能反推积分。准确积分只能登录官网权限中心查看。',
+                '判定口径：用本地最近交易日实测，必须真正拉到数据行才算"可用"'
+                '（早期版本只看返回码，非交易日返回 0 行也被误判为可用，已修正）。'
+                '官方没有查询积分的 API，接口能否拉到数据不能反推积分；'
+                '准确积分请登录官网权限中心查看。',
               ),
               const SizedBox(height: 8),
               SettingsNote(

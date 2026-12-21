@@ -249,6 +249,7 @@ class PermissionCheck {
     required this.minPoints,
     this.category = 'points',
     required this.allowed,
+    this.rows = 0,
     required this.reason,
   });
 
@@ -257,6 +258,7 @@ class PermissionCheck {
   final String minPoints;
   final String category;   // points=积分接口 / standalone=独立权限
   final bool allowed;
+  final int rows;          // 实测返回数据行数：>0 才算真的能拉到数据
   final String reason;
 
   factory PermissionCheck.fromJson(Map<String, dynamic> json) => PermissionCheck(
@@ -265,6 +267,7 @@ class PermissionCheck {
         minPoints: json['min_points']?.toString() ?? '',
         category: json['category']?.toString() ?? 'points',
         allowed: json['allowed'] == true,
+        rows: (json['rows'] as num?)?.toInt() ?? 0,
         reason: json['reason']?.toString() ?? '',
       );
 }

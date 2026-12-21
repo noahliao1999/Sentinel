@@ -9,8 +9,9 @@ client = TestClient(app)
 
 
 class _Resp:
-    def __init__(self, code: int, msg: str = ""):
-        self._body = {"code": code, "msg": msg}
+    def __init__(self, code: int, msg: str = "", rows: int = 1):
+        self._body = {"code": code, "msg": msg,
+                      "data": {"items": [[1]] * rows, "fields": ["ts_code"]}}
 
     def json(self):
         return self._body
@@ -24,7 +25,7 @@ def test_permission_probe_masks_token_and_categorizes(monkeypatch):
         name = json["api_name"]
         code = 40203 if name in ("limit_list_d", "news", "rt_k", "fund_portfolio") else 0
         msg = "抱歉，您没有接口访问权限 secret-token-abc" if code else ""
-        return _Resp(code, msg)
+        return _Resp(code, msg, rows=0 if code else 1)
 
     monkeypatch.setattr(ss.httpx, "post", fake_post)
     monkeypatch.setattr(ss.token_store, "load_token", lambda: "secret-token-abc")
@@ -67,11 +68,11 @@ def test_api_permission_route(monkeypatch):
 def test_rate_limit_counts_as_permission():
     """限频说明接口已开通，不能误判为未开通。"""
     ok, reason = ss._probe_allowed(
-        40203, "抱歉，您访问接口(stk_mins)频率超限(1次/分钟)")
+        40203, "抱歉，您访问接口(stk_mins)频率超限(1次/分钟)", 0)
     assert ok is True and "限" in reason
-    ok, reason = ss._probe_allowed(40203, "抱歉，您没有接口(rt_k)访问权限")
+    ok, reason = ss._probe_allowed(40203, "抱歉，您没有接口(rt_k)访问权限", 0)
     assert ok is False and "没有接口" in reason
-    ok, _ = ss._probe_allowed(0, "")
+    ok, _ = ss._probe_allowed(0, "", 1)
     assert ok is True
     # rt_min 的频率参数必须大写
     assert ss._probe_params("rt_min", {}, "20261214")["freq"] == "1MIN"
@@ -82,7 +83,8 @@ def test_never_infers_tier_from_access(monkeypatch):
     """任何接口组合都不推断积分档位，只报告客观实测结果。"""
     def fake_post(url, json=None, timeout=None):
         code = 0 if json["api_name"] in ("daily", "stk_mins") else 40203
-        return _Resp(code, "抱歉，您没有接口访问权限" if code else "")
+        return _Resp(code, "抱歉，您没有接口访问权限" if code else "",
+                     rows=1 if code == 0 else 0)
 
     monkeypatch.setattr(ss.httpx, "post", fake_post)
     monkeypatch.setattr(ss.token_store, "load_token", lambda: "tok")
@@ -94,5 +96,12 @@ def test_never_infers_tier_from_access(monkeypatch):
     assert all(c["category"] == "points" for c in body["points"])
     assert all(c["category"] == "standalone" for c in body["standalone"])
     # 所有接口都可用时依然不推断档位
-    monkeypatch.setattr(ss.httpx, "post", lambda *a, **k: _Resp(0))
+    monkeypatch.setattr(ss.httpx, "post", lambda *a, **k: _Resp(0, rows=1))
     assert ss.tushare_permission(refresh=True)["tier"] == "unverifiable"
+
+def test_zero_rows_not_counted_as_available():
+    """非交易日 code=0 但 0 行数据，不能算可用（这是之前的 bug）。"""
+    ok, reason = ss._probe_allowed(0, "", 0)
+    assert ok is False and "0 行" in reason
+    ok, _ = ss._probe_allowed(0, "", 5575)
+    assert ok is True

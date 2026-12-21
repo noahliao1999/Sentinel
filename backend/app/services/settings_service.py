@@ -146,6 +146,19 @@ _permission_cache: dict[str, tuple[float, dict]] = {}
 _PERMISSION_TTL = 900  # 15 分钟内不重复探测（探测会消耗接口调用次数）
 
 
+def _probe_trade_day() -> str:
+    """取本地最近一个真实交易日（YYYYMMDD）；取不到时回退到今天。"""
+    try:
+        from ..core.analysis import market
+
+        days = market.available_trading_days()
+        if days:
+            return str(days[-1]).replace("-", "")[:8]
+    except Exception:  # pragma: no cover - 数据不可用时回退
+        pass
+    return date.today().strftime("%Y%m%d")
+
+
 def _probe_params(name: str, params: dict, day8: str) -> dict:
     if name == "news":
         return {
@@ -165,12 +178,20 @@ def _probe_params(name: str, params: dict, day8: str) -> dict:
     return {k: (day8 if k == "trade_date" else v) for k, v in params.items()}
 
 
-def _probe_allowed(code, msg: str) -> tuple[bool, str]:
-    """区分「有权限但限频」与「没有权限」——限频本身证明接口已开通。"""
+def _probe_allowed(code, msg: str, rows: int = -1) -> tuple[bool, str]:
+    """判定接口是否真的可用。
+
+    - code=0 且返回数据行 → 真的能拉到数据，可用；
+    - code=0 但 0 行 → 存疑（可能是非交易日或参数问题，不能算可用）；
+    - 频率超限 → 证明接口已开通，只是被限频；
+    - 其他错误码 → 没权限或参数错误。
+    """
     if code == 0:
-        return True, ""
+        if rows > 0:
+            return True, ""
+        return False, "接口未报错但返回 0 行数据（可能非交易日或暂无论据），未计为可用"
     if "频率超限" in msg or "频次超限" in msg:
-        return True, "接口有权限（本次探测触发频次限制，未按参数校验）"
+        return True, "接口已开通（本次探测触发频次限制）"
     return False, (msg or f"接口返回码 {code}")[:160]
 
 
@@ -193,11 +214,14 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
             and time.time() - cached[0] < _PERMISSION_TTL):
         return cached[1]
 
-    day8 = (date.today() - timedelta(days=7)).strftime("%Y%m%d")
+    # 关键：必须用真实交易日探测。非交易日接口会返回 code=0 但 0 行数据，
+    # 只看返回码会把"没报错"误判成"有权限"。
+    day8 = _probe_trade_day()
     checks: list[dict] = []
     for name, label, minimum, category, params, fields in _PERMISSION_PROBES:
         item = {"api": name, "name": label, "min_points": minimum,
-                "category": category, "allowed": False, "reason": ""}
+                "category": category, "allowed": False, "reason": "",
+                "rows": 0}
         try:
             resp = httpx.post(
                 "https://api.tushare.pro",
@@ -209,7 +233,10 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
             payload = resp.json()
             code = payload.get("code")
             msg = str(payload.get("msg") or "")
-            allowed, reason = _probe_allowed(code, msg)
+            data = payload.get("data") or {}
+            rows = len(data.get("items") or []) if isinstance(data, dict) else 0
+            item["rows"] = rows
+            allowed, reason = _probe_allowed(code, msg, rows)
             item["allowed"] = allowed
             if reason:
                 item["reason"] = reason.replace(value, "***")[:160]
@@ -226,9 +253,10 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
     allowed_n = sum(1 for c in checks if c["allowed"])
     denied_n = len(checks) - allowed_n
     message = (
-        f"实测 {len(checks)} 个接口：可用 {allowed_n} 个，不可用 {denied_n} 个。"
-        "这只是接口当前能否调通的客观结果，不能反推你的积分数——"
-        "Tushare 官方没有查询积分的 API，且文档门槛实际执行宽松，"
+        f"用真实交易日 {day8} 实测 {len(checks)} 个接口：可用 {allowed_n} 个"
+        f"（必须返回数据行才算可用），不可用 {denied_n} 个。"
+        "这只是接口当前能否拉到数据的客观结果，不能反推你的积分数——"
+        "Tushare 官方没有查询积分的 API，接口权限与积分并非一一对应，"
         "积分请以官网「权限中心」为准。"
     )
     tier, tier_label = "unverifiable", "无法由接口推断，请到官网权限中心查看"
