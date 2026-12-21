@@ -312,6 +312,11 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                   )),
               const SizedBox(height: 8),
               SettingsNote(_permission!.note),
+              const SizedBox(height: 8),
+              SettingsNote(
+                '分时权限看 check 列表里的三项：历史分时 stk_mins、实时分时 rt_min、'
+                '实时分钟 rt_k；三者各自独立，显示「有权限（本次探测触发频次限制）」也算已开通。',
+              ),
             ],
           ],
         ),
@@ -383,8 +388,9 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
               const SettingsNote(
                 '已用：daily（历史日线）、stock_basic（行业分类）、trade_cal（交易日）、'
                 'adj_factor（复权因子）。未用：daily_basic / moneyflow（本地日线不含量比与换手率）、'
-                'limit_list_d（涨跌停明细）、分钟线 / 新闻（未开通单独权限）。'
-                '要做盘中竞价监控，需要额外开通集合竞价或实时分钟权限；'
+                'limit_list_d（涨跌停明细）、新闻资讯。'
+                '分时类三个接口（stk_mins 历史分钟 / rt_min 实时分时 / rt_k 实时分钟）权限相互独立，'
+                '是否开通以顶部「当前权限（接口实测）」为准；目前系统只用日线，尚未接入分时数据。'
                 '当前封板 / 封单信息来自东财公开页面，非实时逐笔。',
               ),
               const SizedBox(height: 10),

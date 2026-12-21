@@ -124,6 +124,12 @@ class _FakeSettingsRepo extends SettingsRepository {
             minPoints: '2000 起', allowed: true, reason: ''),
         PermissionCheck(api: 'news', name: '新闻资讯', minPoints: '单独权限',
             allowed: false, reason: '没有接口访问权限'),
+        PermissionCheck(api: 'stk_mins', name: '历史分时（stk_mins）',
+            minPoints: '单独权限', allowed: true, reason: ''),
+        PermissionCheck(api: 'rt_min', name: '实时分时（rt_min）',
+            minPoints: '单独权限', allowed: true, reason: ''),
+        PermissionCheck(api: 'rt_k', name: '实时分钟（rt_k）',
+            minPoints: '单独权限', allowed: false, reason: '没有接口访问权限'),
       ],
     );
   }
@@ -421,7 +427,11 @@ void main() {
     expect(find.text('特色档（约 4000～5000 积分及以上）'), findsOneWidget);
     expect(find.textContaining('日线行情（最低 120 起）'), findsOneWidget);
     expect(find.textContaining('新闻资讯（最低 单独权限）'), findsOneWidget);
-    expect(find.text('未开通'), findsOneWidget);
+    expect(find.text('未开通'), findsNWidgets(2));
+    // 分时三项独立展示：历史 / 实时分时可用，实时分钟未开通
+    expect(find.textContaining('历史分时（stk_mins）（最低 单独权限）'), findsOneWidget);
+    expect(find.textContaining('实时分时（rt_min）（最低 单独权限）'), findsOneWidget);
+    expect(find.textContaining('实时分钟（rt_k）（最低 单独权限）'), findsOneWidget);
 
     // 重新检测会强制跳过 15 分钟缓存
     await tester.ensureVisible(find.text('重新检测'));

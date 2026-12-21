@@ -120,6 +120,10 @@ _PERMISSION_PROBES = [
      {"trade_date": ""}, "ts_code,trade_date,pe"),
     ("limit_list_d", "涨跌停明细", "单独权限", {"trade_date": ""}, "ts_code,trade_date,name"),
     ("news", "新闻资讯", "单独权限", {}, ""),
+    # 分时 / 分钟线：三类接口权限彼此独立，必须分别探测
+    ("stk_mins", "历史分时（stk_mins）", "单独权限", {}, ""),
+    ("rt_min", "实时分时（rt_min）", "单独权限", {}, ""),
+    ("rt_k", "实时分钟（rt_k）", "单独权限", {}, ""),
 ]
 _permission_cache: dict[str, tuple[float, dict]] = {}
 _PERMISSION_TTL = 900  # 15 分钟内不重复探测（探测会消耗接口调用次数）
@@ -131,7 +135,26 @@ def _probe_params(name: str, params: dict, day8: str) -> dict:
             "start_date": f"{day8[:4]}-{day8[4:6]}-{day8[6:]} 00:00:00",
             "end_date": f"{day8[:4]}-{day8[4:6]}-{day8[6:]} 23:59:59",
         }
+    if name == "stk_mins":
+        # 历史分钟接口限频 1 次/分钟；只需确认权限，取一个短区间即可
+        day = f"{day8[:4]}-{day8[4:6]}-{day8[6:]}"
+        return {"ts_code": "000001.SZ", "freq": "5min",
+                "start_date": f"{day} 09:30:00", "end_date": f"{day} 09:35:00"}
+    if name == "rt_min":
+        # rt_min 的频率参数必须大写（1MIN / 5MIN …）
+        return {"ts_code": "000001.SZ", "freq": "1MIN"}
+    if name == "rt_k":
+        return {"ts_code": "000001.SZ", "freq": "1min"}
     return {k: (day8 if k == "trade_date" else v) for k, v in params.items()}
+
+
+def _probe_allowed(code, msg: str) -> tuple[bool, str]:
+    """区分「有权限但限频」与「没有权限」——限频本身证明接口已开通。"""
+    if code == 0:
+        return True, ""
+    if "频率超限" in msg or "频次超限" in msg:
+        return True, "接口有权限（本次探测触发频次限制，未按参数校验）"
+    return False, (msg or f"接口返回码 {code}")[:160]
 
 
 def tushare_permission(token: str = "", refresh: bool = False) -> dict:
@@ -166,9 +189,10 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
             payload = resp.json()
             code = payload.get("code")
             msg = str(payload.get("msg") or "")
-            item["allowed"] = code == 0
-            if not item["allowed"]:
-                item["reason"] = (msg or f"接口返回码 {code}").replace(value, "***")[:160]
+            allowed, reason = _probe_allowed(code, msg)
+            item["allowed"] = allowed
+            if reason:
+                item["reason"] = reason.replace(value, "***")[:160]
         except Exception as exc:  # 网络故障与限频都记为不可用，不伪装成功
             item["reason"] = str(exc).replace(value, "***")[:160]
         checks.append(item)
@@ -193,7 +217,8 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
         "tier_label": tier_label,
         "message": message,
         "note": "Tushare 官方没有查询当前积分的接口；本结果按代表接口实测推断，"
-                "不是官方积分数字。单独权限（分钟 / 新闻 / 集合竞价等）需另行开通。",
+                "不是官方积分数字。分时类三个接口权限相互独立：历史分时 stk_mins、"
+                "实时分时 rt_min、实时分钟 rt_k 需分别开通；新闻 / 涨跌停明细等也需单独开通。",
         "checked_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "checks": checks,
     }

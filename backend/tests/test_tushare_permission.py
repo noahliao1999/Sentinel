@@ -22,7 +22,7 @@ def test_permission_probe_infers_tier_and_masks_token(monkeypatch):
     def fake_post(url, json=None, timeout=None):
         seen.append(json["api_name"])
         name = json["api_name"]
-        code = 40203 if name in ("limit_list_d", "news", "index_dailybasic") else 0
+        code = 40203 if name in ("limit_list_d", "news", "index_dailybasic", "rt_k") else 0
         msg = "抱歉，您没有接口访问权限 secret-token-abc" if code else ""
         return _Resp(code, msg)
 
@@ -33,7 +33,7 @@ def test_permission_probe_infers_tier_and_masks_token(monkeypatch):
     body = ss.tushare_permission(refresh=True)
     assert body["ok"] is True and body["tier"] == "standard"
     assert "2000" in body["tier_label"]
-    assert len(body["checks"]) == 7
+    assert len(body["checks"]) == 10
     by_api = {c["api"]: c for c in body["checks"]}
     assert by_api["daily"]["allowed"] is True
     assert by_api["index_dailybasic"]["allowed"] is False
@@ -42,9 +42,9 @@ def test_permission_probe_infers_tier_and_masks_token(monkeypatch):
 
     # 15 分钟内命中缓存，不重复请求接口
     again = ss.tushare_permission()
-    assert again["tier"] == "standard" and len(seen) == 7
+    assert again["tier"] == "standard" and len(seen) == 10
     ss.tushare_permission(refresh=True)
-    assert len(seen) == 14
+    assert len(seen) == 20
 
 
 def test_feature_tier_and_missing_token(monkeypatch):
@@ -64,3 +64,16 @@ def test_api_permission_route(monkeypatch):
     resp = client.get("/api/v1/config/tushare/permission?refresh=true")
     assert resp.status_code == 200
     assert resp.json()["tier"] == "standard"
+
+def test_rate_limit_counts_as_permission(monkeypatch):
+    """限频说明接口已开通，不能误判为未开通。"""
+    ok, reason = ss._probe_allowed(40203,
+        "抱歉，您访问接口(stk_mins)频率超限(1次/分钟)")
+    assert ok is True and "限" in reason
+    ok, reason = ss._probe_allowed(40203, "抱歉，您没有接口(rt_k)访问权限")
+    assert ok is False and "没有接口" in reason
+    ok, _ = ss._probe_allowed(0, "")
+    assert ok is True
+    # rt_min 的频率参数必须大写
+    assert ss._probe_params("rt_min", {}, "20261214")["freq"] == "1MIN"
+    assert ss._probe_params("stk_mins", {}, "20261214")["freq"] == "5min"
