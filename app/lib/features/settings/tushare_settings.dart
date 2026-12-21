@@ -290,7 +290,7 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
         const SizedBox(height: 16),
         SectionCard(
           title: '当前权限（接口实测）',
-          subtitle: '用当前 Token 请求几个代表接口，看实际能拉哪些数据；Tushare 没有查询积分的接口，档位是实测推断。',
+          subtitle: '用当前 Token 请求 14 个代表接口，看实际能拉哪些数据；只报告接口客观结果，不推断积分。',
           action: SettingsSecondaryButton(
             label: _permission == null ? '检测权限' : '重新检测',
             icon: Icons.fact_check_outlined,
@@ -306,7 +306,7 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
               )
             else ...[
               SettingsKv(
-                label: '积分档位（推断下限）',
+                label: '积分档位',
                 value: _permission!.tierLabel,
               ),
               SettingsKv(
@@ -338,6 +338,12 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                       .toList()),
               const SizedBox(height: 8),
               SettingsNote(_permission!.note),
+              const SizedBox(height: 8),
+              SettingsNote(
+                '为什么不给积分数字：官方没有查询积分的 API，且文档写的 3000/4000/5000 '
+                '门槛实际执行宽松（充值 200 元≈2000 积分也可能调通部分高门槛接口），'
+                '所以接口能否调通不能反推积分。准确积分只能登录官网权限中心查看。',
+              ),
               const SizedBox(height: 8),
               SettingsNote(
                 '分时三项互相独立：历史分时 stk_mins、实时分时 rt_min、实时分钟 rt_k；'

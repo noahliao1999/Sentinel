@@ -1,4 +1,4 @@
-"""Tushare 权限自检：按代表接口实测推断档位，不回显 Token。"""
+"""Tushare 权限自检：只报告接口客观实测结果，不推断积分、不回显 Token。"""
 
 from fastapi.testclient import TestClient
 
@@ -16,7 +16,7 @@ class _Resp:
         return self._body
 
 
-def test_permission_probe_infers_tier_and_masks_token(monkeypatch):
+def test_permission_probe_masks_token_and_categorizes(monkeypatch):
     seen = []
 
     def fake_post(url, json=None, timeout=None):
@@ -31,9 +31,11 @@ def test_permission_probe_infers_tier_and_masks_token(monkeypatch):
     ss._permission_cache.clear()
 
     body = ss.tushare_permission(refresh=True)
-    assert body["ok"] is True and body["tier"] == "tier_5000"
-    assert "5000" in body["tier_label"]
+    assert body["ok"] is True and body["tier"] == "unverifiable"
+    assert "不能反推" in body["message"]
+    assert "官网" in body["tier_label"]
     assert len(body["checks"]) == 14
+    assert len(body["points"]) == 9 and len(body["standalone"]) == 5
     by_api = {c["api"]: c for c in body["checks"]}
     assert by_api["daily"]["allowed"] is True
     assert by_api["index_dailybasic"]["allowed"] is True
@@ -43,17 +45,12 @@ def test_permission_probe_infers_tier_and_masks_token(monkeypatch):
 
     # 15 分钟内命中缓存，不重复请求接口
     again = ss.tushare_permission()
-    assert again["tier"] == "tier_5000" and len(seen) == 14
+    assert again["tier"] == "unverifiable" and len(seen) == 14
     ss.tushare_permission(refresh=True)
     assert len(seen) == 28
 
 
-def test_feature_tier_and_missing_token(monkeypatch):
-    monkeypatch.setattr(ss.httpx, "post", lambda *a, **k: _Resp(0))
-    monkeypatch.setattr(ss.token_store, "load_token", lambda: "t")
-    ss._permission_cache.clear()
-    assert ss.tushare_permission(refresh=True)["tier"] == "tier_5000"
-
+def test_missing_token(monkeypatch):
     monkeypatch.setattr(ss.token_store, "load_token", lambda: "")
     body = ss.tushare_permission(refresh=True)
     assert body["ok"] is False and body["checks"] == []
@@ -61,15 +58,16 @@ def test_feature_tier_and_missing_token(monkeypatch):
 
 def test_api_permission_route(monkeypatch):
     monkeypatch.setattr(ss, "tushare_permission",
-                        lambda refresh=False: {"ok": True, "tier": "standard"})
+                        lambda refresh=False: {"ok": True, "tier": "unverifiable"})
     resp = client.get("/api/v1/config/tushare/permission?refresh=true")
     assert resp.status_code == 200
-    assert resp.json()["tier"] == "standard"
+    assert resp.json()["tier"] == "unverifiable"
 
-def test_rate_limit_counts_as_permission(monkeypatch):
+
+def test_rate_limit_counts_as_permission():
     """限频说明接口已开通，不能误判为未开通。"""
-    ok, reason = ss._probe_allowed(40203,
-        "抱歉，您访问接口(stk_mins)频率超限(1次/分钟)")
+    ok, reason = ss._probe_allowed(
+        40203, "抱歉，您访问接口(stk_mins)频率超限(1次/分钟)")
     assert ok is True and "限" in reason
     ok, reason = ss._probe_allowed(40203, "抱歉，您没有接口(rt_k)访问权限")
     assert ok is False and "没有接口" in reason
@@ -79,8 +77,9 @@ def test_rate_limit_counts_as_permission(monkeypatch):
     assert ss._probe_params("rt_min", {}, "20261214")["freq"] == "1MIN"
     assert ss._probe_params("stk_mins", {}, "20261214")["freq"] == "5min"
 
-def test_tier_inference_and_categories(monkeypatch):
-    """积分档位是可访问接口门槛的下限；独立权限不与积分混算。"""
+
+def test_never_infers_tier_from_access(monkeypatch):
+    """任何接口组合都不推断积分档位，只报告客观实测结果。"""
     def fake_post(url, json=None, timeout=None):
         code = 0 if json["api_name"] in ("daily", "stk_mins") else 40203
         return _Resp(code, "抱歉，您没有接口访问权限" if code else "")
@@ -89,11 +88,11 @@ def test_tier_inference_and_categories(monkeypatch):
     monkeypatch.setattr(ss.token_store, "load_token", lambda: "tok")
     ss._permission_cache.clear()
     body = ss.tushare_permission(refresh=True)
-    assert body["tier"] == "tier_120" and "120" in body["tier_label"]
+    assert body["tier"] == "unverifiable"
+    assert "不能反推" in body["message"]
     assert len(body["points"]) == 9 and len(body["standalone"]) == 5
     assert all(c["category"] == "points" for c in body["points"])
     assert all(c["category"] == "standalone" for c in body["standalone"])
-    # daily 不可用时不硬给档位
-    monkeypatch.setattr(ss.httpx, "post", lambda *a, **k: _Resp(40203, "无权限"))
-    body = ss.tushare_permission(refresh=True)
-    assert body["tier"] == "unknown"
+    # 所有接口都可用时依然不推断档位
+    monkeypatch.setattr(ss.httpx, "post", lambda *a, **k: _Resp(0))
+    assert ss.tushare_permission(refresh=True)["tier"] == "unverifiable"

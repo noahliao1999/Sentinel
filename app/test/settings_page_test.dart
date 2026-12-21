@@ -112,10 +112,10 @@ class _FakeSettingsRepo extends SettingsRepository {
     permissionRefresh = refresh;
     return TusharePermission(
       ok: true,
-      tier: 'tier_5000',
-      tierLabel: '5000 积分及以上',
-      message: '积分接口最高可访问 5000 积分档；独立权限已开通 2 项。',
-      note: 'Tushare 没有查询当前积分的接口；积分档位按可用接口的官方门槛推断下限。',
+      tier: 'unverifiable',
+      tierLabel: '无法由接口推断，请到官网权限中心查看',
+      message: '实测 14 个接口；接口能否调通不能反推积分数。',
+      note: 'Tushare 没有查询积分的 API；接口能否调通不能反推积分。',
       checkedAt: '2026-12-21T18:56:35+08:00',
       checks: [
         PermissionCheck(api: 'daily', name: '日线行情', minPoints: '120 起',
@@ -442,7 +442,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.permissionCalls, 1);
     expect(repo.permissionRefresh, isFalse);
-    expect(find.text('5000 积分及以上'), findsOneWidget);
+    expect(find.text('无法由接口推断，请到官网权限中心查看'), findsOneWidget);
     expect(find.text('一、积分接口（达到门槛即可调）'), findsOneWidget);
     expect(find.text('二、独立权限（与积分无关，分别开通）'), findsOneWidget);
     expect(find.textContaining('日线行情（门槛 120 起）'), findsOneWidget);
@@ -468,6 +468,7 @@ void main() {
     expect(find.text('15000 以上'), findsOneWidget);
     expect(find.text('¥1500/年'), findsOneWidget);
     expect(find.textContaining('集合竞价（¥500/年）'), findsOneWidget);
+    expect(find.textContaining('为什么不给积分数字'), findsOneWidget);
     expect(find.textContaining('本系统实际用到哪些'), findsOneWidget);
     expect(find.text('https://tushare.pro/document/1?doc_id=290'), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -137,21 +137,10 @@ _PERMISSION_PROBES = [
     ("rt_k", "实时分钟（rt_k）", "单独开通", "standalone", {}, ""),
 ]
 
-# 官方表一的档位：120 / 2000以上 / 5000以上 / 10000以上 / 15000以上。
-# 接口文档里的 3000 / 4000 起属于「2000以上」这一档，不是独立档位。
-_TIER_RULES = [
-    (10000, "tier_10000", "10000 积分及以上（特色数据权限）"),
-    (5000, "tier_5000", "5000 积分及以上"),
-    (2000, "tier_2000", "2000 积分及以上"),
-    (120, "tier_120", "120 积分区间（仅非复权日线）"),
-]
-
-# 用于反推档位的接口 → 其官方最低分值；只取文档明确标注的接口。
-_INFER_THRESHOLD = {
-    "daily": 120, "daily_basic": 2000, "moneyflow": 2000, "top_list": 2000,
-    "share_float": 3000, "index_dailybasic": 4000,
-    "opt_daily": 5000, "fund_portfolio": 5000,
-}
+# 重要：Tushare 官方「没有」查询当前积分的 API；而且文档标注的 3000/4000/5000
+# 门槛实际执行宽松（例如 2000 积分的账号也能调通部分 5000 起接口），
+# 因此「接口能否调通」不能反推积分。这里只报告客观的接口实测结果，
+# 积分数字一律以官网「权限中心」为准，不做任何推断。
 
 _permission_cache: dict[str, tuple[float, dict]] = {}
 _PERMISSION_TTL = 900  # 15 分钟内不重复探测（探测会消耗接口调用次数）
@@ -231,42 +220,28 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
     points = [c for c in checks if c["category"] == "points"]
     standalone = [c for c in checks if c["category"] == "standalone"]
 
-    # 按可用接口里的最高官方门槛，给出档位「下限」。
-    # 例：opt_daily（5000 起）可用 → 至少 5000 积分档。
-    # 注意同一门槛的接口可能因权限调整而表现不一致（如 fund_portfolio），
-    # 所以只说"至少达到"，不说"你的积分是 X"。
-    reachable = [threshold for c in points if c["allowed"]
-                 for api, threshold in _INFER_THRESHOLD.items()
-                 if c["api"] == api]
-    top = max(reachable, default=0)
-    tier, tier_label = "unknown", "无法确认（日线接口不可用）"
-    if "daily" in {c["api"] for c in points if c["allowed"]}:
-        for threshold, code_name, label in _TIER_RULES:
-            if top >= threshold:
-                tier, tier_label = code_name, label
-                break
+    points = [c for c in checks if c["category"] == "points"]
+    standalone = [c for c in checks if c["category"] == "standalone"]
 
-    allowed_standalone = [c["name"] for c in standalone if c["allowed"]]
-    denied_standalone = [c["name"] for c in standalone if not c["allowed"]]
+    allowed_n = sum(1 for c in checks if c["allowed"])
+    denied_n = len(checks) - allowed_n
     message = (
-        f"积分接口：实测最高可访问 {tier_label}（按文档门槛推断的下限，非官方积分数字）。"
-        f"独立权限：已开通 {len(allowed_standalone)} 项"
-        f"（{'、'.join(allowed_standalone) if allowed_standalone else '无'}）；"
-        f"未开通 {len(denied_standalone)} 项"
-        f"（{'、'.join(denied_standalone) if denied_standalone else '无'}）。"
+        f"实测 {len(checks)} 个接口：可用 {allowed_n} 个，不可用 {denied_n} 个。"
+        "这只是接口当前能否调通的客观结果，不能反推你的积分数——"
+        "Tushare 官方没有查询积分的 API，且文档门槛实际执行宽松，"
+        "积分请以官网「权限中心」为准。"
     )
-    if tier == "tier_5000" and not any(
-            c["api"] == "fund_portfolio" and c["allowed"] for c in points):
-        message += " 注意：同为 5000 起的 fund_portfolio 实测无权限，个别接口权限可能与文档有出入。"
+    tier, tier_label = "unverifiable", "无法由接口推断，请到官网权限中心查看"
 
     result = {
         "ok": True,
         "tier": tier,
         "tier_label": tier_label,
         "message": message,
-        "note": "Tushare 没有查询当前积分的接口；积分档位按可用接口的官方门槛推断下限，"
-                "不是官方积分数字，精确积分请到官网「权限中心」查看。"
-                "独立权限（历史/实时分钟、新闻、集合竞价等）与积分无关，需分别开通。",
+        "note": "Tushare 没有查询当前积分的 API；接口能否调通不能反推积分"
+                "（文档门槛实际执行宽松），所以这里不给出任何积分数字。"
+                "积分数请到官网「权限中心」查看；独立权限（分钟 / 新闻 / 集合竞价等）"
+                "与积分无关，需分别开通。",
         "checked_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "checks": checks,
         "points": points,
