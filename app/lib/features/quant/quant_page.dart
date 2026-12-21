@@ -691,6 +691,9 @@ class _QuantPageState extends State<QuantPage> {
       dataRowMaxHeight: 60,
       horizontalMargin: 10,
       columnSpacing: 14,
+      // 整行点击：水波纹覆盖整行，不再只在被点的单元格里显示一小块。
+      // onSelectChanged 场景下默认会出现勾选列，这里不需要，显式关掉。
+      showCheckboxColumn: false,
       columns: [
         const DataColumn(label: Text('名称 / 代码', style: _headingStyle)),
         const DataColumn(label: Text('收盘 / 今日', style: _headingStyle)),
@@ -711,20 +714,22 @@ class _QuantPageState extends State<QuantPage> {
         const DataColumn(label: Text('等级', style: _headingStyle)),
       ],
       rows: items.map((x) {
-        void onTap() => _openDetail(x, report);
-        return DataRow(cells: [
-          DataCell(_nameCell(x), onTap: onTap),
-          DataCell(_priceCell(x), onTap: onTap),
-          DataCell(_pctCell(x.drawdownPct), onTap: onTap),
-          DataCell(_pctCell(x.gainPct), onTap: onTap),
-          DataCell(_pctCell(x.maDevPct), onTap: onTap),
-          DataCell(Text(_amountLabel(x.amountWan), style: AppTheme.number),
-              onTap: onTap),
-          DataCell(_winCell(x), onTap: onTap),
-          DataCell(_expectCell(x), onTap: onTap),
-          DataCell(_levelCell(x), onTap: onTap),
-          DataCell(_gradeChip(x), onTap: onTap),
-        ]);
+        return DataRow(
+          // 整行可点：点任意单元格都能打开个股详情，点击反馈覆盖整行。
+          onSelectChanged: (_) => _openDetail(x, report),
+          cells: [
+            DataCell(_nameCell(x)),
+            DataCell(_priceCell(x)),
+            DataCell(_pctCell(x.drawdownPct)),
+            DataCell(_pctCell(x.gainPct)),
+            DataCell(_pctCell(x.maDevPct)),
+            DataCell(Text(_amountLabel(x.amountWan), style: AppTheme.number)),
+            DataCell(_winCell(x)),
+            DataCell(_expectCell(x)),
+            DataCell(_levelCell(x)),
+            DataCell(_gradeChip(x)),
+          ],
+        );
       }).toList(),
     );
   }
