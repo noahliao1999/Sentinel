@@ -138,9 +138,15 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  c.allowed ? Icons.check_circle_outline : Icons.block_outlined,
+                  c.allowed
+                      ? Icons.check_circle_outline
+                      : (c.status == 'limited'
+                          ? Icons.hourglass_empty
+                          : Icons.block_outlined),
                   size: 15,
-                  color: c.allowed ? AppColors.down : AppColors.muted,
+                  color: c.allowed
+                      ? AppColors.down
+                      : (c.status == 'limited' ? AppColors.warn : AppColors.muted),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -163,10 +169,12 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
                   ),
                 ),
                 Text(
-                  c.allowed ? '可用' : '未开通',
+                  c.statusLabel,
                   style: TextStyle(
                     fontSize: 11,
-                    color: c.allowed ? AppColors.down : AppColors.warn,
+                    color: c.allowed
+                        ? AppColors.down
+                        : (c.status == 'limited' ? AppColors.warn : AppColors.muted),
                   ),
                 ),
               ],
@@ -353,15 +361,17 @@ class _TushareSettingsSectionState extends State<TushareSettingsSection> {
               SettingsNote(_permission!.note),
               const SizedBox(height: 8),
               SettingsNote(
-                '判定口径：用本地最近交易日实测，必须真正拉到数据行才算"可用"'
-                '（早期版本只看返回码，非交易日返回 0 行也被误判为可用，已修正）。'
+                '判定口径：用本地最近交易日实测，唯一标准是本次是否真拉到数据行。'
+                '返回 0 行或被限频都算「未拉到数据」，不算可用——'
+                '限频和没权限对你来说结果一样：一行数据都拿不到。'
                 '官方没有查询积分的 API，接口能否拉到数据不能反推积分；'
                 '准确积分请登录官网权限中心查看。',
               ),
               const SizedBox(height: 8),
               SettingsNote(
-                '分时三项互相独立：历史分时 stk_mins、实时分时 rt_min、实时分钟 rt_k；'
-                '显示「有权限（本次探测触发频次限制）」也算已开通。',
+                '分时三项互相独立：历史分时 stk_mins、实时分时 rt_min、实时分钟 rt_k。'
+                '显示「限频未取到」表示接口可能已开通，但本次被限频没拉到数据，'
+                '不能当作可用；可错开频次窗口后重新检测。',
               ),
             ],
           ],

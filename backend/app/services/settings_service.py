@@ -179,19 +179,22 @@ def _probe_params(name: str, params: dict, day8: str) -> dict:
 
 
 def _probe_allowed(code, msg: str, rows: int = -1) -> tuple[bool, str]:
-    """判定接口是否真的可用。
+    """判定接口是否真的可用——唯一判据：本次是否真的拉到数据行。
 
-    - code=0 且返回数据行 → 真的能拉到数据，可用；
-    - code=0 但 0 行 → 存疑（可能是非交易日或参数问题，不能算可用）；
-    - 频率超限 → 证明接口已开通，只是被限频；
+    对用户来说，限频和没权限的结果一样：一行数据都拿不到。所以限频绝不
+    算"可用"；只能在 reason 里如实区分，方便用户错开频次窗口后再测。
+
+    - code=0 且 rows>0 → 真的拉到数据，可用；
+    - 频率超限 → 本次未拉到数据，不能算可用（错开频次窗口后可重测）；
+    - code=0 但 0 行 → 本次未拉到数据，不能算可用；
     - 其他错误码 → 没权限或参数错误。
     """
-    if code == 0:
-        if rows > 0:
-            return True, ""
-        return False, "接口未报错但返回 0 行数据（可能非交易日或暂无论据），未计为可用"
+    if code == 0 and rows > 0:
+        return True, ""
     if "频率超限" in msg or "频次超限" in msg:
-        return True, "接口已开通（本次探测触发频次限制）"
+        return False, "被限频，本次一行数据都没拉到，不算可用（错开频次窗口后重测）"
+    if code == 0:
+        return False, "接口未报错但返回 0 行数据（可能非交易日或暂无论据），未拉到数据"
     return False, (msg or f"接口返回码 {code}")[:160]
 
 
@@ -221,7 +224,7 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
     for name, label, minimum, category, params, fields in _PERMISSION_PROBES:
         item = {"api": name, "name": label, "min_points": minimum,
                 "category": category, "allowed": False, "reason": "",
-                "rows": 0}
+                "rows": 0, "status": "denied"}
         try:
             resp = httpx.post(
                 "https://api.tushare.pro",
@@ -238,9 +241,13 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
             item["rows"] = rows
             allowed, reason = _probe_allowed(code, msg, rows)
             item["allowed"] = allowed
+            item["status"] = (
+                "ok" if allowed else ("limited" if "限频" in reason else "denied")
+            )
             if reason:
                 item["reason"] = reason.replace(value, "***")[:160]
         except Exception as exc:  # 网络故障记为不可用，不伪装成功
+            item["status"] = "denied"
             item["reason"] = str(exc).replace(value, "***")[:160]
         checks.append(item)
 
@@ -253,8 +260,9 @@ def tushare_permission(token: str = "", refresh: bool = False) -> dict:
     allowed_n = sum(1 for c in checks if c["allowed"])
     denied_n = len(checks) - allowed_n
     message = (
-        f"用真实交易日 {day8} 实测 {len(checks)} 个接口：可用 {allowed_n} 个"
-        f"（必须返回数据行才算可用），不可用 {denied_n} 个。"
+        f"用真实交易日 {day8} 实测 {len(checks)} 个接口：拉到数据 {allowed_n} 个，"
+        f"未拉到数据 {denied_n} 个。判据只有一条——本次是否真的拉到数据行；"
+        "返回 0 行或被限频都一样算「未拉到数据」，不算可用。"
         "这只是接口当前能否拉到数据的客观结果，不能反推你的积分数——"
         "Tushare 官方没有查询积分的 API，接口权限与积分并非一一对应，"
         "积分请以官网「权限中心」为准。"

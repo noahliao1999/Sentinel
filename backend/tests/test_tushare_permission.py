@@ -65,11 +65,11 @@ def test_api_permission_route(monkeypatch):
     assert resp.json()["tier"] == "unverifiable"
 
 
-def test_rate_limit_counts_as_permission():
-    """限频说明接口已开通，不能误判为未开通。"""
+def test_rate_limit_not_counted_as_available():
+    """限频一行数据都没拉到，和没权限一样不算可用；只在文案里区分。"""
     ok, reason = ss._probe_allowed(
-        40203, "抱歉，您访问接口(stk_mins)频率超限(1次/分钟)", 0)
-    assert ok is True and "限" in reason
+        40203, "抱歉，您访问接口(stk_mins)频率超限(1次/小时)", 0)
+    assert ok is False and "限" in reason and "没拉到" in reason
     ok, reason = ss._probe_allowed(40203, "抱歉，您没有接口(rt_k)访问权限", 0)
     assert ok is False and "没有接口" in reason
     ok, _ = ss._probe_allowed(0, "", 1)

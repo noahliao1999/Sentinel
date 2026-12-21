@@ -251,6 +251,7 @@ class PermissionCheck {
     required this.allowed,
     this.rows = 0,
     required this.reason,
+    this.status = '',
   });
 
   final String api;
@@ -260,6 +261,14 @@ class PermissionCheck {
   final bool allowed;
   final int rows;          // 实测返回数据行数：>0 才算真的能拉到数据
   final String reason;
+  final String status;     // ok=拉到数据 / limited=限频未拉到 / denied=无权限或未拉到
+
+  /// 状态标签：限频不能显示成「未开通」，那是两回事。
+  String get statusLabel {
+    if (allowed || status == 'ok') return '拉到数据';
+    if (status == 'limited') return '限频未取到';
+    return '未拉到数据';
+  }
 
   factory PermissionCheck.fromJson(Map<String, dynamic> json) => PermissionCheck(
         api: json['api']?.toString() ?? '',
@@ -269,6 +278,7 @@ class PermissionCheck {
         allowed: json['allowed'] == true,
         rows: (json['rows'] as num?)?.toInt() ?? 0,
         reason: json['reason']?.toString() ?? '',
+        status: json['status']?.toString() ?? '',
       );
 }
 
