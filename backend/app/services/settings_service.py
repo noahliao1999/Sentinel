@@ -207,11 +207,24 @@ def clear_caches() -> dict:
             cleared.append(getattr(fn, "__name__", "cache"))
 
     try:
-        from ..api.v1.analysis import _sentiment_cached
+        from ..api.v1 import analysis as analysis_api
 
-        _sentiment_cached.cache_clear()
-        cleared.append("sentiment")
+        for name in ("_sentiment_cached", "_limitup_track_cached",
+                     "_limitup_playbook_cached", "_limitup_review_cached"):
+            fn = getattr(analysis_api, name, None)
+            cache_clear = getattr(fn, "cache_clear", None)
+            if callable(cache_clear):
+                cache_clear()
+                cleared.append(name.lstrip("_"))
     except Exception:  # pragma: no cover - 路由模块初始化异常不影响清理
+        pass
+
+    try:
+        from ..api.v1 import watchlist as watchlist_api
+
+        watchlist_api._CACHE.clear()
+        cleared.append("watchlist")
+    except Exception:  # pragma: no cover
         pass
 
     return {

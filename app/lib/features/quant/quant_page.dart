@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
@@ -21,9 +23,13 @@ class QuantPage extends StatefulWidget {
     this.onOpenSettings,
     this.onOpenData,
     this.api,
+    this.today,
   });
 
   final LocalStore store;
+
+  /// 测试注入「今天」；为空时用本机当前日期。
+  final DateTime? today;
 
   /// 测试注入用；为空时按本地保存的服务地址创建。
   final ApiClient? api;
@@ -66,6 +72,11 @@ class _QuantPageState extends State<QuantPage> {
   bool _busy = false;
   bool _connected = false;
 
+  /// 今天（YYYY-MM-DD）；本地交易日列表不含今天时给出「未同步」提示与补拉入口。
+  String _today = '';
+  bool _pulling = false;
+  String _pullText = '';
+
   @override
   void initState() {
     super.initState();
@@ -74,7 +85,8 @@ class _QuantPageState extends State<QuantPage> {
             baseUrl: widget.store.readString('server.baseUrl') ??
                 ApiClient.defaultBaseUrl);
     _repo = QuantRepository(_api);
-    final now = DateTime.now();
+    final now = widget.today ?? DateTime.now();
+    _today = _date(now);
     _startController.text = _date(now.subtract(const Duration(days: 365)));
     _endController.text = _date(now);
     _load();
@@ -133,9 +145,91 @@ class _QuantPageState extends State<QuantPage> {
     }
   }
 
+  /// 今天是工作日但本地行情还没同步到今天（周末休市不算缺口）。
+  bool get _todayPending {
+    if (_days.isEmpty || _today.isEmpty) return false;
+    final parsed = DateTime.tryParse(_today);
+    if (parsed == null || parsed.weekday > 5) return false;
+    return !_days.contains(_today) && _days.last.compareTo(_today) < 0;
+  }
+
+  /// 重新拉一次本地交易日列表（例如在设置页补拉数据后回到这里）。
+  Future<void> _refreshDays() async {
+    try {
+      final days = await _repo.signalOddsDays();
+      if (!mounted || days.isEmpty) return;
+      setState(() {
+        _days = days;
+        if (_day == null || !_days.contains(_day)) {
+          _day = _days.last;
+        }
+      });
+    } catch (_) {
+      // 刷新失败不影响本次筛选，沿用已有列表
+    }
+  }
+
+  /// 一键补拉今天收盘日线，拉完自动切到今天并重新筛选。
+  Future<void> _pullToday() async {
+    if (_pulling) return;
+    setState(() {
+      _pulling = true;
+      _pullText = '提交补拉任务…';
+      _error = null;
+      _message = '';
+    });
+    try {
+      final id = await _repo.startPull(
+          token: '', start: _today, end: _today);
+      var status = '';
+      var message = '';
+      for (var i = 0; i < 90 && mounted; i++) {
+        await Future.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
+        final st = await _repo.pullStatus(id);
+        status = st['status']?.toString() ?? '';
+        message = st['message']?.toString() ?? '';
+        if (mounted) {
+          setState(() => _pullText = message.isEmpty ? '拉取中…' : message);
+        }
+        if (status == 'done' || status == 'error') break;
+      }
+      if (!mounted) return;
+      if (status == 'error') {
+        throw Exception(message.isEmpty ? '拉取失败' : message);
+      }
+      if (status != 'done') {
+        throw Exception('拉取超时，请稍后到「设置 → 数据管理」查看进度');
+      }
+      setState(() {
+        _pulling = false;
+        _pullText = '';
+        _message = message.isNotEmpty ? message : '今日数据补拉完成';
+      });
+      try {
+        _summary = await _repo.dataSummary();
+      } catch (_) {}
+      await _refreshDays();
+      if (!mounted) return;
+      if (_days.contains(_today)) {
+        setState(() => _day = _today);
+      }
+      await _runWatchlist(autoPick: true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pulling = false;
+        _pullText = '';
+        _error = '拉取今日数据失败：$e';
+      });
+    }
+  }
+
   /// 筛选下一交易日关注池。autoPick=true 时按结果自动选一个默认等级页签。
   Future<void> _runWatchlist({bool autoPick = false}) async {
     if (_busy) return;
+    await _refreshDays();
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -270,9 +364,19 @@ class _QuantPageState extends State<QuantPage> {
                   labelText: '筛选日（收盘数据）',
                   prefixIcon: Icon(Icons.calendar_month_outlined, size: 18),
                 ),
-                items: _days
-                    .map((d) => DropdownMenuItem(value: d, child: Text(d)))
-                    .toList(),
+                items: [
+                  if (_todayPending)
+                    DropdownMenuItem<String>(
+                      value: _today,
+                      enabled: false,
+                      child: Text('$_today（今天 · 未同步，见下方提示）',
+                          style: const TextStyle(color: AppColors.muted)),
+                    ),
+                  ..._days.reversed.map((d) => DropdownMenuItem(
+                        value: d,
+                        child: Text(d == _today ? '$d（今天）' : d),
+                      )),
+                ],
                 onChanged: _booting || _busy
                     ? null
                     : (v) => setState(() => _day = v),
@@ -298,6 +402,7 @@ class _QuantPageState extends State<QuantPage> {
             ),
           ],
         ),
+        if (_todayPending) ..._todaySyncBar(),
         const SizedBox(height: 14),
         if (_busy && report != null) ...[
           const LinearProgressIndicator(minHeight: 2),
@@ -339,6 +444,63 @@ class _QuantPageState extends State<QuantPage> {
         ],
       ],
     );
+  }
+
+  /// 今天还没同步到本地时：说明为什么选不了今天 + 一键补拉 / 数据管理入口。
+  List<Widget> _todaySyncBar() {
+    return [
+      const SizedBox(height: 10),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.warn.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.info_outline, size: 16, color: AppColors.warn),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '今天 $_today 的收盘日线还没同步到本地，所以下拉里选不了今天'
+                '（当前用最近交易日 ${_days.last} 筛选下一交易日）。'
+                '若今天休市可忽略；盘后点右侧一键补拉，拉完会自动切到今天重新筛选。',
+                style: const TextStyle(
+                    fontSize: 12, color: AppColors.muted, height: 1.5),
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (_pulling)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 8),
+                  Text(_pullText.isEmpty ? '拉取中…' : _pullText,
+                      style: const TextStyle(
+                          fontSize: 12, color: AppColors.muted)),
+                ],
+              )
+            else ...[
+              FilledButton.tonalIcon(
+                onPressed: _pullToday,
+                icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                label: const Text('拉取今日数据'),
+              ),
+              if (widget.onOpenData != null)
+                TextButton(
+                  onPressed: widget.onOpenData,
+                  child: const Text('数据管理'),
+                ),
+            ],
+          ],
+        ),
+      ),
+    ];
   }
 
   /// 数据口径条：数据截至哪天、回溯区间、全市场基准、大盘择时（启用时）。

@@ -302,4 +302,113 @@ void main() {
     expect(find.textContaining('目标日没有通过策略筛选的票'), findsOneWidget);
     expect(find.textContaining('当前等级下没有票'), findsOneWidget);
   });
+
+  testWidgets('今天数据未同步：下拉标注未同步并说明，可一键补拉今日数据', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    var pulled = false;
+    var polls = 0;
+    final watchDays = <String>[];
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/data/status')) {
+        return http.Response(
+          jsonEncode({
+            'summary': {
+              'has_data': true,
+              'years': [2026],
+              'start': '2021-12-20',
+              'end': pulled ? '2026-12-21' : '2026-12-18',
+              'trading_days': 300,
+              'rows': 1200000,
+              'stocks': 5000,
+              'size_bytes': 70000000,
+              'files': [],
+            }
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/strategy/params')) {
+        return http.Response(jsonEncode({'groups': []}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (path.endsWith('/analysis/signal-odds/days')) {
+        final days = pulled
+            ? ['2026-12-17', '2026-12-18', '2026-12-21']
+            : ['2026-12-17', '2026-12-18'];
+        return http.Response(
+          jsonEncode({'days': days, 'latest': days.last}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/data/pull') && request.method == 'POST') {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['start'], '2026-12-21');
+        expect(body['end'], '2026-12-21');
+        return http.Response(
+            jsonEncode({'task_id': 't1', 'status': 'queued'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (path.endsWith('/data/pull/t1')) {
+        polls++;
+        if (polls >= 2) {
+          pulled = true;
+          return http.Response(
+              jsonEncode({'status': 'done', 'message': '已补拉 1 个交易日'}), 200,
+              headers: {'content-type': 'application/json'});
+        }
+        return http.Response(
+            jsonEncode({'status': 'running', 'message': '拉取中 1/2'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (path.endsWith('/analysis/watchlist') && request.method == 'POST') {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        watchDays.add(body['day']?.toString() ?? '');
+        return http.Response(jsonEncode(_report()), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"detail":"not found"}', 404);
+    });
+
+    final store = await makeStore();
+    final api = ApiClient(baseUrl: 'http://127.0.0.1:8002', client: client);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark,
+      home: Scaffold(
+          body: QuantPage(
+              store: store, api: api, today: DateTime(2026, 12, 21))),
+    ));
+    await tester.pumpAndSettle();
+
+    // 今天不在本地交易日列表：提示原因，默认仍用最近交易日筛选
+    expect(find.textContaining('今天 2026-12-21 的收盘日线还没同步到本地'), findsOneWidget);
+    expect(find.text('拉取今日数据'), findsOneWidget);
+    expect(watchDays, ['2026-12-18']);
+
+    // 下拉菜单顶部有置灰的「今天 · 未同步」项，其余日期倒序（最新在前）
+    await tester.tap(find.text('2026-12-18'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026-12-21（今天 · 未同步，见下方提示）'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    // 一键补拉：轮询两次后完成，自动切到今天并重新筛选
+    await tester.tap(find.text('拉取今日数据'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(seconds: 2));
+    }
+    await tester.pumpAndSettle();
+
+    expect(pulled, isTrue);
+    expect(polls, 2);
+    expect(watchDays, ['2026-12-18', '2026-12-21']);
+    expect(find.textContaining('今天 2026-12-21 的收盘日线还没同步到本地'), findsNothing);
+    expect(find.text('2026-12-21'), findsOneWidget);
+    // 补拉后自动用今天重新筛选，并通过提示条给出结果
+    expect(find.textContaining('数据截至 2026-12-18 收盘'), findsWidgets);
+  });
 }

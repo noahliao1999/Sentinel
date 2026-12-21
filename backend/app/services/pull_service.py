@@ -9,10 +9,58 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from data.paths import data_dir
 from data.pull import resolve_range
 from data.sources.tushare import TushareSource
 from data.storage.manifest import PullManifest
 from data.storage.parquet_store import DailyStore
+
+
+def invalidate_after_pull(new_days: list[str]) -> None:
+    """新日线落盘后让分析缓存失效，避免页面仍停在旧交易日或旧结果。
+
+    - market：整年日线分组、交易日列表、封板缓存；
+    - 打板池内存缓存与本次新增日期对应的磁盘缓存文件；
+    - 分析接口的 lru 缓存（情绪 / 昨日追踪 / 预演 / 预演验证）；
+    - 量化选股结果缓存（day=None 会按最新交易日解析，必须清掉）。
+    """
+    try:
+        from ..core.analysis import market
+
+        market.clear_cache()
+    except Exception:  # pragma: no cover - 缓存失效失败不影响拉取结果
+        pass
+    try:
+        from ..core.analysis import limit_pools
+
+        limit_pools._MEM_CACHE.clear()
+    except Exception:  # pragma: no cover
+        pass
+    try:
+        from ..api.v1 import analysis as analysis_api
+
+        for name in ("_sentiment_cached", "_limitup_track_cached",
+                     "_limitup_playbook_cached", "_limitup_review_cached"):
+            cache_clear = getattr(getattr(analysis_api, name, None),
+                                  "cache_clear", None)
+            if callable(cache_clear):
+                cache_clear()
+    except Exception:  # pragma: no cover
+        pass
+    try:
+        from ..api.v1 import watchlist as watchlist_api
+
+        watchlist_api._CACHE.clear()
+    except Exception:  # pragma: no cover
+        pass
+    cache_dir = data_dir() / "limit_pools"
+    for day in new_days:
+        target = cache_dir / f"{day}.json"
+        if target.exists():
+            try:
+                target.unlink()
+            except OSError:
+                pass
 
 
 @dataclass
@@ -40,6 +88,7 @@ class PullService:
             self._tasks[task.id] = task
 
         def worker():
+            fetched: list[str] = []
             try:
                 begin, finish = resolve_range(years, start, end)
                 task.status = "running"
@@ -57,6 +106,7 @@ class PullService:
                     store.append(bars)
                     manifest.mark(day)
                     manifest.save()
+                    fetched.append(str(day)[:10])
                     task.done = idx
                     task.count += len(bars)
 
@@ -66,6 +116,10 @@ class PullService:
                 task.status = "error"
                 task.error = str(exc)
                 task.message = "拉取失败：" + str(exc)
+            finally:
+                # 只要落过盘就让缓存失效（失败时可能已写入部分日期）
+                if fetched:
+                    invalidate_after_pull(fetched)
 
         threading.Thread(target=worker, daemon=True).start()
         return task
